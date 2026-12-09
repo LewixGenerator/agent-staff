@@ -1,0 +1,49 @@
+{
+  "name": "agent-staff",
+  "productName": "Agent Staff",
+  "version": "0.1.0",
+  "description": "Agent Staff: assistente pessoal flutuante para macOS que usa o Claude Code CLI como cérebro",
+  "main": "src/main.js",
+  "bin": {
+    "agent-staff": "bin/cli.js"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "dist": "npx --yes electron-builder --mac"
+  },
+  "files": [
+    "bin",
+    "src",
+    "ui",
+    "templates",
+    "native"
+  ],
+  "build": {
+    "appId": "dev.lewix.agent-staff",
+    "files": [
+      "src/**",
+      "ui/**",
+      "templates/**",
+      "native/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "native/**"
+    ],
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Para conversar com você por voz."
+      }
+    }
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^43.8.13"
+  },
+  "dependencies": {
+    "@ricky0123/vad-web": "^0.0.24"
+  }
+}

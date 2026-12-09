@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' file:; img-src 'self' data:; media-src 'self' blob:; style-src 'self'">
+  <title>Agent Staff</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-orb="idle">
+  <div class="app">
+    <div class="bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span></div>
+    <div id="bg-art" aria-hidden="true"><canvas id="matrix"></canvas><img id="bg-img" alt=""></div><div id="bg-veil" aria-hidden="true"></div>
+
+    <header class="top">
+      <div class="orb orb-mini" aria-hidden="true"><img alt="" hidden></div>
+      <div class="title">
+        <strong id="title">Agent Staff</strong>
+        <span id="place" class="place" hidden></span>
+      </div>
+      <button id="history" class="icon-btn" type="button" title="Conversas anteriores" aria-label="Conversas anteriores" hidden></button>
+      <button id="new-chat" class="icon-btn" type="button" title="Nova conversa" aria-label="Nova conversa" hidden></button>
+      <button id="rest" class="icon-btn" type="button" title="Descansar" aria-label="Descansar (tela de espera)" hidden></button>
+      <button id="settings" class="icon-btn" type="button" title="Configurações" aria-label="Configurações"></button>
+      <button id="hide" class="icon-btn" type="button" title="Esconder (⌥ Espaço)" aria-label="Esconder janela"></button>
+    </header>
+
+    <!-- Configuração: um passo por tela (1ª vez) ou tudo numa página (engrenagem) -->
+    <main id="onboarding" class="view" hidden>
+      <div class="steps-nav">
+        <button id="back" class="link" type="button">‹ Voltar</button>
+        <div id="dots" class="dots" aria-hidden="true"></div>
+      </div>
+      <h1 class="settings-title">Configurações</h1>
+      <div id="settings-tabs" class="settings-tabs" aria-label="Partes das configurações"></div>
+
+      <section class="step center" data-step="welcome">
+        <div class="orb orb-big" aria-hidden="true"><img alt="" hidden></div>
+        <h1>Olá! 👋</h1>
+        <p class="lead">Eu vou ser seu assistente pessoal. Vamos nos conhecer? Leva menos de um minuto.</p>
+        <button class="primary" type="button" data-next>Vamos lá</button>
+      </section>
+
+      <section class="step" data-step="you" hidden>
+        <h1>Como posso te chamar?</h1>
+        <input id="userName" class="big-input" maxlength="40" autocomplete="given-name" placeholder="Seu nome" aria-label="Seu nome">
+        <button class="primary" type="button" data-next data-needs="userName">Continuar</button>
+      </section>
+
+      <section class="step" data-step="me" hidden>
+        <h1>E como você quer me chamar?</h1>
+        <div class="me-row">
+          <button id="avatar-pick" class="orb orb-mid" type="button" title="Escolher uma foto" aria-label="Escolher uma foto para o assistente"><img alt="" hidden></button>
+          <div class="me-fields">
+            <input id="assistantName" class="big-input" maxlength="40" placeholder="Nome do assistente" aria-label="Nome do assistente">
+            <div id="name-ideas" class="chips small">
+              <button type="button">Jarvis</button><button type="button">Atlas</button><button type="button">Íris</button><button type="button">Nina</button>
+            </div>
+          </div>
+        </div>
+        <p class="hint">Toque no círculo para escolher uma foto (opcional).</p>
+        <input id="avatar-file" type="file" accept="image/*" hidden>
+        <button class="primary" type="button" data-next data-needs="assistantName">Continuar</button>
+      </section>
+
+      <section class="step" data-step="folders" hidden>
+        <h1>Onde posso te ajudar?</h1>
+        <p class="lead">Escolha as pastas que eu posso ver. Em cada uma, você decide se eu <strong>só olho</strong> ou se também <strong>posso organizar</strong> (criar e editar arquivos).</p>
+        <ul id="dirs" class="dirs"></ul>
+        <button id="add-dir" class="ghost-btn" type="button">＋ Adicionar pasta</button>
+        <button class="primary" type="button" data-next>Continuar</button>
+      </section>
+
+      <section class="step" data-step="look" hidden>
+        <h1>Como prefere me ver?</h1>
+        <div id="modes" class="modes" role="radiogroup" aria-label="Formato da janela">
+          <button type="button" role="radio" data-mode="floating">
+            <svg viewBox="0 0 80 52" aria-hidden="true"><rect x="1" y="1" width="78" height="50" rx="6" class="scr"/><rect x="50" y="6" width="24" height="30" rx="5" class="win"/></svg>
+            <strong>Flutuante</strong><small>Uma janelinha no canto</small>
+          </button>
+          <button type="button" role="radio" data-mode="sidebar">
+            <svg viewBox="0 0 80 52" aria-hidden="true"><rect x="1" y="1" width="78" height="50" rx="6" class="scr"/><rect x="56" y="1" width="23" height="50" rx="5" class="win"/></svg>
+            <strong>Barra lateral</strong><small>Sempre à mão, na lateral</small>
+          </button>
+          <button type="button" role="radio" data-mode="window">
+            <svg viewBox="0 0 80 52" aria-hidden="true"><rect x="1" y="1" width="78" height="50" rx="6" class="scr"/><rect x="10" y="7" width="60" height="38" rx="5" class="win"/></svg>
+            <strong>Janela</strong><small>Como um aplicativo comum</small>
+          </button>
+        </div>
+        <h2 class="sub">Tema</h2>
+        <div id="presets" class="preset-grid" role="radiogroup" aria-label="Temas prontos"></div>
+        <details class="custom">
+          <summary>Personalizar cor e fundo</summary>
+          <h2 class="sub">Cor</h2>
+          <div id="colors" class="colors" role="radiogroup" aria-label="Cor do tema"></div>
+          <p id="photo-hint" class="hint" hidden></p>
+          <div id="theme-box" class="theme-box"></div>
+        </details>
+        <button class="primary" type="button" data-next>Continuar</button>
+      </section>
+
+      <section class="step" data-step="brain" hidden>
+        <h1>Agora, meu cérebro 🧠</h1>
+        <p class="lead">Escolha quem pensa por mim. O resto continua igual: pastas, tarefas e conversas.</p>
+
+        <div id="provider-select" class="provider-radios" role="radiogroup" aria-label="Quem pensa por mim">
+          <label class="provider-option">
+            <input type="radio" name="provider" value="claude" checked>
+            <div class="provider-card">
+              <strong><img class="logo big" src="logos/claude.svg" alt="" aria-hidden="true">Claude</strong>
+              <small>O padrão. Usa a sua conta do Claude.</small>
+              <small id="claude-quota" class="quota-line"></small>
+            </div>
+          </label>
+          <label class="provider-option">
+            <input type="radio" name="provider" value="omniroute">
+            <div class="provider-card">
+              <strong><img class="logo big" src="logos/omniroute.svg" alt="" aria-hidden="true">OmniRoute</strong>
+              <small>Pensa com a sua conta Google, Kiro e outras, pelo OmniRoute. Bom para quando o Claude estiver sem cota. Se faltar algo, eu instalo.</small>
+            </div>
+          </label>
+        </div>
+
+        <div id="provider-config" class="omni" hidden></div>
+
+        <div id="brain" class="status-card" data-state="loading" role="status">
+          <span class="status-icon" aria-hidden="true"></span>
+          <span id="brain-text">Verificando…</span>
+        </div>
+        <details id="brain-details" class="more" hidden><summary>Ver detalhes</summary><pre class="details-log"></pre></details>
+        <div class="brain-buttons">
+          <button id="brain-action" class="ghost-btn" type="button" hidden></button>
+          <button id="brain-alt" class="link" type="button" hidden></button>
+        </div>
+        <button id="brain-next" class="primary" type="button" data-next disabled>Continuar</button>
+      </section>
+
+      <section class="step" data-step="voice" hidden>
+        <h1>Vamos conversar por voz? 🎙️</h1>
+        <label class="toggle-row">
+          <span><strong>Conversar por voz</strong><small>Você fala, eu respondo em voz alta.</small></span>
+          <input id="voiceOn" type="checkbox" role="switch">
+        </label>
+        <div id="voice-config" class="voice-config"></div>
+        <button class="primary" type="button" data-next>Continuar</button>
+      </section>
+
+      <section class="step" data-step="extras" hidden>
+        <h1>Últimos detalhes</h1>
+        <label class="toggle-row">
+          <span><strong>Abrir quando eu ligar o computador</strong><small>Eu te dou bom dia assim que você chegar.</small></span>
+          <input id="openAtLogin" type="checkbox" role="switch">
+        </label>
+        <div class="toggle-row">
+          <span><strong>Lembrar das nossas conversas</strong><small>Memória de longo prazo, para eu saber onde paramos.</small></span>
+          <span id="mem-on" class="pill-ok" hidden>Ativada</span>
+          <button id="mem-action" class="ghost-btn compact" type="button" hidden>Ativar</button>
+        </div>
+        <button id="finish" class="primary" type="button">Tudo pronto ✨</button>
+      </section>
+      <div class="save-bar">
+        <button id="cancel-settings" class="ghost-btn" type="button">Voltar sem salvar</button>
+        <button id="save-settings" class="primary" type="button">Salvar</button>
+      </div>
+    </main>
+
+    <!-- Início -->
+    <main id="home" class="view" hidden>
+      <div class="hero">
+        <div class="orb orb-big" aria-hidden="true"><img alt="" hidden></div>
+        <div class="hero-text">
+          <p id="today" class="hero-date"></p>
+          <h1 id="greeting"></h1>
+          <p id="status" class="status" role="status">Como posso ajudar?</p>
+        </div>
+      </div>
+      <!-- Painel: rola inteiro (e não cada bloco) quando a janela é baixa -->
+      <div class="dash">
+        <section id="kpis" class="kpis" aria-label="Resumo do dia" hidden></section>
+        <section id="resume" class="spot" aria-label="Continuar de onde paramos" hidden></section>
+        <section id="spot" class="spot" aria-label="Sugestão de tarefa" hidden></section>
+        <section id="git-home" class="spot" aria-label="Situação dos projetos no GitHub" hidden></section>
+      </div>
+      <div id="feed" class="feed" aria-live="polite"></div>
+      <!-- Conversa por voz: ocupa o lugar da caixa de texto; o que é dito aparece no feed do chat -->
+      <section id="voice" class="voice" role="region" aria-label="Conversa por voz" data-state="idle" hidden>
+        <div class="voice-top">
+          <span class="voice-title"><span data-icon="wave"></span> Conversa por voz</span>
+          <button id="voice-prefs" class="icon-btn" type="button" title="Voz e velocidade" aria-label="Preferências de voz"></button>
+        </div>
+        <div class="voice-stage">
+          <button id="voice-orb" class="voice-orb" type="button" aria-label="Toque para me interromper">
+            <span class="vo-ring" aria-hidden="true"></span><span class="vo-ring two" aria-hidden="true"></span>
+            <span class="orb voice-core" aria-hidden="true"><img alt="" hidden></span>
+          </button>
+          <p id="voice-state" class="voice-state" role="status">Preparando…</p>
+          <p id="voice-hint" class="voice-hint"></p>
+          <button id="voice-dictation" class="primary" type="button" hidden>Ligar o Ditado</button>
+        </div>
+        <div class="voice-controls">
+          <button id="voice-mic" class="vc" type="button" aria-pressed="false" title="Pausar o microfone" aria-label="Pausar o microfone"></button>
+          <button id="voice-end" class="vc end" type="button" title="Encerrar (Esc)" aria-label="Encerrar conversa por voz"></button>
+          <button id="voice-sound" class="vc" type="button" aria-pressed="false" title="Silenciar minha voz" aria-label="Silenciar minha voz"></button>
+          <label class="voice-volume"><span data-icon="speaker"></span><input id="voice-volume" type="range" min="0" max="1" step="0.05" aria-label="Volume da minha voz"></label>
+        </div>
+      </section>
+      <form id="ask" class="composer">
+        <div id="queued" class="attachments" aria-label="Mensagem na fila" hidden></div>
+        <div id="carry" class="attachments" aria-label="Resumo que vai junto" hidden></div>
+        <div id="attachments" class="attachments" aria-label="Arquivos anexados" hidden></div>
+        <!-- Automático em dúvida: pergunta o que fazer antes de mandar -->
+        <div id="mode-ask" class="mode-ask" role="group" aria-label="O que eu faço com o seu pedido" hidden></div>
+        <input id="attach-file" type="file" multiple hidden>
+        <textarea id="msg" rows="1" placeholder="Pergunte ou peça qualquer coisa…" aria-label="Sua mensagem (Shift + Enter quebra a linha)"></textarea>
+        <div class="composer-bar">
+          <button id="attach" class="bar-btn" type="button" title="Anexar arquivos (ou arraste para cá)" aria-label="Anexar arquivos"></button>
+          <button id="voice-start" class="bar-btn" type="button" title="Conversar por voz" aria-label="Conversar por voz"></button>
+          <!-- tamanho da conversa: aparece quando ela tem resposta; toque abre as opções -->
+          <button id="size-btn" class="size-pill" type="button" hidden></button>
+          <button id="brain-btn" class="brain-mini" type="button"><span id="brain-emoji" aria-hidden="true"></span><i class="ring" aria-hidden="true"></i><small id="usage-text"></small></button>
+          <!-- o modo mora no botão de enviar: o ícone mostra o escolhido; o menu abre por cima -->
+          <div class="send-group">
+            <button id="mode-btn" class="mode-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="mode-menu"></button>
+            <button class="send" aria-label="Enviar"></button>
+          </div>
+          <div id="mode-menu" class="pop-menu mode-menu" role="menu" aria-label="O que eu faço com o seu pedido" hidden>
+            <button type="button" role="menuitemradio" data-value="auto"><span data-icon="sparkles"></span><span><b>Automático</b><small>Percebo pelo pedido e, na dúvida, pergunto</small></span></button>
+            <button type="button" role="menuitemradio" data-value="chat"><span data-icon="chat"></span><span><b>Conversar</b><small>Respondo e cuido das suas tarefas</small></span></button>
+            <button type="button" role="menuitemradio" data-value="plan"><span data-icon="map"></span><span><b>Planejar</b><small>Investigo e proponho um plano, sem mudar nada</small></span></button>
+            <button type="button" role="menuitemradio" data-value="build"><span data-icon="wrench"></span><span><b>Implementar</b><small>Faço as mudanças nas pastas liberadas</small></span></button>
+          </div>
+        </div>
+      </form>
+    </main>
+
+    <main id="todos" class="view scroll" hidden></main>
+    <main id="report" class="view scroll" hidden></main>
+    <main id="projects" class="view scroll" hidden></main>
+    <main id="tools" class="view scroll" hidden></main>
+    <main id="github" class="view scroll" hidden></main>
+
+    <nav id="tabs" class="tabs" aria-label="Menu" hidden>
+      <button type="button" data-tab="home"><span data-icon="home"></span>Início</button>
+      <button type="button" data-tab="todos"><span data-icon="list"></span>Tarefas<b id="badge" class="badge" hidden></b></button>
+      <button type="button" data-tab="report"><span data-icon="chart"></span>Resumo</button>
+      <button type="button" data-tab="projects"><span data-icon="folder"></span>Projetos</button>
+      <!-- GitHub e Ferramentas ficam num menu: 5 abas cabem numa linha só na janela estreita -->
+      <button id="more-btn" type="button" data-tab="more" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu"><span data-icon="more"></span><span class="more-label">Mais</span></button>
+      <div id="more-menu" class="pop-menu more-menu" role="menu" aria-label="Mais páginas" hidden>
+        <button type="button" role="menuitem" data-value="github"><span data-icon="github"></span><span><b>GitHub</b><small>Contas, projetos e pedidos para juntar</small></span></button>
+        <button type="button" role="menuitem" data-value="tools"><span data-icon="wrench"></span><span><b>Ferramentas</b><small>Habilidades, regras, agentes e conectores</small></span></button>
+      </div>
+    </nav>
+
+    <div id="sheet" class="sheet" hidden>
+      <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+        <div class="sheet-head">
+          <h2 id="sheet-title"></h2>
+          <button id="sheet-close" class="icon-btn" type="button" aria-label="Fechar"></button>
+        </div>
+        <div id="sheet-body" class="sheet-body"></div>
+      </div>
+    </div>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <!-- Tela de descanso (ui/standby.js): cobre o app e deixa o fundo animado à mostra -->
+    <button id="standby" class="standby" type="button" hidden>
+      <span class="sb-clock"><span id="sb-time"></span><small id="sb-date"></small></span>
+      <span class="sb-face"><span class="orb orb-big" aria-hidden="true"><img alt="" hidden></span></span>
+      <span class="sb-text"><strong id="sb-hello"></strong><span id="sb-phrase"></span><small id="sb-summary"></small></span>
+      <span class="sb-tap">Toque para continuar</span>
+    </button>
+  </div>
+
+  <script src="icons.js"></script>
+  <script src="markdown.js"></script>
+  <script src="intent.js"></script>
+  <script src="theme.js"></script>
+  <script src="avatars.js"></script>
+  <script src="fx.js"></script>
+  <script src="intro.js"></script>
+  <script src="app.js"></script>
+  <script src="standby.js"></script>
+  <script src="todos-view.js"></script>
+  <script src="library-view.js"></script>
+  <script src="report-view.js"></script>
+  <script src="map-view.js"></script>
+  <script src="project-view.js"></script>
+  <script src="github-view.js"></script>
+  <script src="vendor/vad/ort.wasm.min.js"></script>
+  <script src="vendor/vad/bundle.min.js"></script>
+  <script src="voice-view.js"></script>
+</body>
+</html>
