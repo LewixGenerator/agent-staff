@@ -19,7 +19,7 @@ function addStep(steps, e) {
   if (e.type === 'delta') {
     if (last && 'text' in last) last.text += e.text; else steps.push({ text: e.text });
   } else if (last?.tool === e.label) last.n += 1;
-  else steps.push({ tool: e.label, icon: e.icon, n: 1 });
+  else steps.push({ tool: e.label, icon: e.icon, n: 1, ...(e.color && { color: e.color }), ...(e.agent && { agent: e.agent, name: e.name }) });
 }
 
 // Mesmo texto que a janela monta durante o streaming (ui/app.js, evento chat:event).
@@ -82,7 +82,7 @@ function list(dir) {
     try {
       const c = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8'));
       const last = c.turns.length > 1 ? String(c.turns.at(-1).q || '').replace(/\s+/g, ' ').slice(0, 140) : '';
-      return [{ id: c.id, title: c.title, workdir: c.workdir, updated: c.updated, turns: c.turns.length, auto: !!c.auto, last, resume: resumable(c) }];
+      return [{ id: c.id, title: c.title, workdir: c.workdir, updated: c.updated, turns: c.turns.length, auto: !!c.auto, closed: !!c.closed, last, resume: resumable(c) }];
     } catch { return []; } // arquivo estragado não derruba a lista
   }).sort((a, b) => b.updated.localeCompare(a.updated));
 }

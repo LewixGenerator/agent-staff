@@ -40,7 +40,17 @@ async function init() {
   loadModePref();
   leftQueue = readQueue(); // o que ficou na fila quando o app fechou
   if (state.config) { await loadTodos(); showTab('home'); } else onboarding(0);
+  loadPersonas();
 }
+
+// Fichas dos ajudantes (foto, rosto, cor, nome) para a conversa parecer um grupo. Recarrega ao salvar a aparência.
+let personaMap = {};
+async function loadPersonas() {
+  personaMap = await api.invoke('personas:all').catch(() => personaMap);
+  for (const item of $$('#feed .turn')) if (item.steps) paintSteps(item, item.steps);
+}
+// Foto de quem fala: a que a pessoa pôs, senão o rosto desenhado na cor dele.
+const agentPic = (p) => p?.photo || faceUrl(p?.avatar, HEX.test(p?.color) ? p.color : undefined);
 
 // ---------------- utilidades ----------------
 
@@ -52,6 +62,7 @@ function el(tag, props = {}, ...kids) {
     if (k === 'class') n.className = v;
     else if (k === 'text') n.textContent = v;
     else if (k === 'html') n.innerHTML = v;
+    else if (k === 'style') n.style.cssText = v; // a janela proíbe style="" (CSP): pelo .style é permitido
     else if (k.startsWith('on') || k === 'value' || k === 'checked') n[k] = v;
     else n.setAttribute(k, v === true ? '' : v);
   }
@@ -172,9 +183,13 @@ function showTab(name) {
   $('#voice-start').hidden = state.voice?.on === false;
   $('#title').textContent = state.config.assistantName;
   const inProject = state.workdir !== state.globalDir;
-  $('#place').hidden = !inProject;
-  $('#place').textContent = `📁 ${base(state.workdir)}`;
-  $('#place').title = tilde(state.workdir);
+  // De qual projeto é esta conversa: clicar abre a página do projeto (se ele está na lista).
+  const known = inProject && projects.some((p) => p.path === state.workdir);
+  $('#place').hidden = false;
+  $('#place').textContent = inProject ? `📁 ${base(state.workdir)}` : '🏠 Geral';
+  $('#place').title = inProject ? `${tilde(state.workdir)}${known ? ' · abrir a página do projeto' : ''}` : 'Conversa geral, fora dos projetos';
+  $('#place').disabled = !known;
+  $('#place').onclick = () => { projectOpen = state.workdir; store.set('projects:open', state.workdir); showTab('projects'); };
   setAvatar(state.avatar);
   applyHue(state.config.hue); // desfaz a prévia de cor e de tema se saiu das configurações sem salvar
   applyTheme(state.config.theme, state.bgImage);
@@ -212,6 +227,7 @@ function onboarding(start, asSettings = false) {
   $('#userName').value = draft.userName;
   $('#assistantName').value = draft.assistantName;
   $('#openAtLogin').checked = draft.openAtLogin;
+  $('#showProgress').checked = !!c?.showProgress;
   setAvatar(state.avatar);
   document.body.classList.remove('talking');
   $('#new-chat').hidden = true;
@@ -785,6 +801,7 @@ async function saveSetup() {
     userName: draft.userName,
     assistantName: draft.assistantName,
     openAtLogin: $('#openAtLogin').checked,
+    showProgress: $('#showProgress').checked,
     windowMode: draft.windowMode,
     dirs: draft.dirs,
     hue: draft.hue,
@@ -981,10 +998,52 @@ function setTalking(on) {
   document.body.classList.toggle('talking', on);
   $('#new-chat').hidden = !on;
   paintSize();
+  paintTabs();
+}
+
+// Sai da resposta ao vivo sem pará-la: ela segue em segundo plano e vira uma aba "trabalhando".
+function leaveTurn() {
+  turn = null;
+  busy = false;
+  queued = null;
+  paintQueued();
+  $('#ask').classList.remove('busy');
+  setOrb('idle');
+}
+
+// ---------------- abas: várias conversas em andamento ----------------
+async function paintTabs() {
+  const box = $('#chat-tabs');
+  const list = await api.invoke('chats:tabs').catch(() => []);
+  const talking = document.body.classList.contains('talking');
+  box.hidden = !list.length && !talking;
+  box.replaceChildren(...[
+    talking && el('button', { type: 'button', class: 'chat-tab chat-tab-home', title: 'Voltar ao início (a conversa fica aberta numa aba)', html: `${icon('home')} Início`, onclick: newChat }),
+    ...list.map((c) => el('span', { class: `chat-tab${c.current && talking ? ' on' : ''}${c.working ? ' working' : ''}` },
+      el('button', {
+        type: 'button', class: 'chat-tab-open', title: c.working ? `${c.title} · trabalhando nisso` : c.title,
+        'aria-current': c.current && talking ? 'true' : null, onclick: () => (c.current && talking ? null : openChat(c.id)),
+      }, el('span', { class: 'chat-tab-dot', 'aria-hidden': 'true' }), el('span', { class: 'chat-tab-title', text: c.title })),
+      el('button', { type: 'button', class: 'chat-tab-x', title: 'Encerrar conversa', 'aria-label': `Encerrar: ${c.title}`, html: icon('x'), onclick: () => closeTab(c) }))),
+    list.length > 1 && el('button', { type: 'button', class: 'link chat-tab-clean', text: 'Limpar', title: 'Encerrar as conversas paradas', onclick: cleanTabs }),
+  ].filter(Boolean));
+}
+api.on('chats:tabs', () => state?.config && paintTabs());
+
+// Encerrar tira das abas (fica nas conversas anteriores). Se ela ainda trabalhava, para.
+async function closeTab(c) {
+  try { await api.invoke('chats:close', c.id); } catch (e) { return toast(errText(e)); }
+  if (c.current) newChat();
+  toast('Conversa encerrada. Ela continua nas conversas anteriores.');
+}
+
+async function cleanTabs() {
+  const n = await api.invoke('chats:close-idle').catch((e) => { toast(errText(e)); return null; });
+  if (n != null) toast(n ? `${n} ${n === 1 ? 'conversa parada encerrada' : 'conversas paradas encerradas'}.` : 'Nenhuma conversa parada para encerrar.');
 }
 
 function newChat() {
-  if (busy) return;
+  leaveTurn();
   api.invoke('chat:reset');
   queued = null; // sobra da fila (ex.: parou no limite de uso) não vai para a conversa nova
   paintQueued();
@@ -1181,13 +1240,15 @@ const MARKS = {
 function addMark(item, t, action = true) {
   if (!MARKS[t.mode]) return;
   const [ic, lead, title] = MARKS[t.mode];
+  // depois de implementar num projeto, o próximo passo é conferir e enviar a mudança (na página do projeto); fora de projeto, nada a fazer
+  const inProject = projects.some((p) => p.path === state.workdir);
   const go = t.mode === 'plan'
     ? ['Implementar', async () => { if (busy) return toast('Espere eu terminar esta resposta.'); await setChatMode('build'); send('pode implementar'); }]
-    : ['Ver pendências', () => { projectOpen = projects.some((p) => p.path === state.workdir) ? state.workdir : ''; showTab('projects'); }];
+    : inProject && ['Conferir e enviar a mudança', () => { projectOpen = state.workdir; showTab('projects'); }];
   $('.answer', item).append(el('div', { class: `mark mark-${t.mode}`, role: 'status' },
     el('span', { class: 'mark-icon', html: icon(ic) }),
     el('div', { class: 'mark-text' }, el('small', { text: `${lead} · ${when(t.at || new Date().toISOString())}` }), el('strong', { text: title })),
-    action && el('button', { type: 'button', class: 'primary compact turn-action', text: go[0], onclick: go[1] }),
+    action && go && el('button', { type: 'button', class: 'primary compact turn-action', text: go[0], title: t.mode === 'build' ? 'Abre o projeto: lá você vê o que mudou e envia' : '', onclick: go[1] }),
     // terminou de implementar numa conversa que já pesa: é a melhor hora de trocar de chat
     action && t.mode === 'build' && chatCtx > 0 && weight(chatCtx) !== 'light'
       && el('button', { type: 'button', class: 'ghost-btn compact turn-action', html: `${icon('plus')} Próximo assunto em chat novo`, title: 'Esta conversa já está grande: num chat novo, o próximo pedido gasta bem menos', onclick: newChat })));
@@ -1224,9 +1285,14 @@ async function renderResume() {
 }
 
 function turnEl(q, files = [], voice = false) {
+  const name = state.config?.assistantName || 'Agent Staff';
   return el('article', { class: 'turn' },
     el('p', { class: voice ? 'q spoken' : 'q', text: q, title: voice ? 'Dito por voz' : null }),
     files.length > 0 && el('div', { class: 'q-files' }, ...files.map((n) => el('span', { class: 'attach-chip', html: `${icon('clip')} ${esc(n)}` }))),
+    // quem responde, como num grupo: foto e nome do assistente
+    el('div', { class: 'who' },
+      state.avatar ? el('img', { class: 'who-pic', src: state.avatar, alt: '' }) : el('span', { class: 'who-pic who-letter', text: name.trim()[0]?.toUpperCase() || '?' }),
+      el('strong', { text: name })),
     el('div', { class: 'answer' },
       el('ol', { class: 'tl' }),
       el('div', { class: 'doing', role: 'status' },
@@ -1240,7 +1306,7 @@ function addStep(steps, e) {
   if (e.type === 'delta') {
     if (last && 'text' in last) last.text += e.text; else steps.push({ text: e.text });
   } else if (last?.tool === e.label) last.n += 1;
-  else steps.push({ tool: e.label, icon: e.icon, n: 1 });
+  else steps.push({ tool: e.label, icon: e.icon, n: 1, ...(e.color && { color: e.color }), ...(e.agent && { agent: e.agent, name: e.name }) });
 }
 
 // Um trecho longo vira vários balões, um por parágrafo. Não corta no meio de ``` ou :::,
@@ -1258,13 +1324,36 @@ function bubbles(text) {
   return out.filter((c) => c.trim());
 }
 
+const HEX = /^#[0-9a-f]{6}$/i;
+
+// Barrinha "3 de 5 · 60%" quando o assistente monta a lista de passos (opção nas Configurações).
+function paintProgress(item, { done, total }) {
+  let bar = $('.tl-progress', item);
+  if (!bar) {
+    bar = el('div', { class: 'tl-progress', role: 'progressbar', 'aria-label': 'Progresso estimado', 'aria-valuemin': '0', 'aria-valuemax': '100' });
+    $('.answer', item).prepend(bar);
+  }
+  const pct = Math.round((done / total) * 100);
+  bar.setAttribute('aria-valuenow', String(pct));
+  bar.innerHTML = `<span>${done} de ${total} · ${pct}%</span><span class="tl-progress-track"><i></i></span>`;
+  $('.tl-progress-track i', bar).style.width = `${pct}%`; // style="" é bloqueado pela janela (CSP)
+}
+
 // Desenha a linha do tempo reaproveitando os itens que não mudaram (o streaming não pisca).
 function paintSteps(item, steps) {
+  item.steps = steps; // loadPersonas redesenha quando a ficha chega ou muda
   const box = $('.tl', item);
-  const rows = steps.flatMap((s) => (s.tool
-    ? [['tl-tool', `<span class="tl-dot">${icon(s.icon)}</span><span>${esc(s.tool)}${s.n > 1 ? ` <small>· ${s.n}×</small>` : ''}</span>`]]
-    : bubbles(s.text).map((c) => ['tl-text md', md(c)])));
-  rows.forEach(([cls, html], i) => {
+  const times = (s) => (s.n > 1 ? ` <small>· ${s.n}×</small>` : '');
+  const rows = steps.flatMap((s) => {
+    if (!s.tool) return bubbles(s.text ?? '').map((c) => ['tl-text md', md(c)]);
+    if (!HEX.test(s.color)) return [['tl-tool', `<span class="tl-dot">${icon(s.icon)}</span><span>${esc(s.tool)}${times(s)}</span>`]];
+    // ajudante: entra na conversa com foto e nome, como alguém num grupo (conversas antigas não têm a chave: rosto pela cor)
+    const p = { avatar: s.icon, color: s.color, name: s.name, ...personaMap[s.agent] };
+    const name = s.name && s.tool.startsWith(s.name) ? p.name || s.name : '';
+    const rest = name ? s.tool.slice(s.name.length) : s.tool;
+    return [['tl-tool tl-agent', `<img class="tl-pic" src="${esc(agentPic(p))}" alt=""><span>${name ? `<b class="tl-name">${esc(name)}</b>` : ''}${esc(rest)}${times(s)}</span>`, p.color]];
+  });
+  rows.forEach(([cls, html, color], i) => {
     let li = box.children[i];
     if (!li || li.className !== cls) {
       const n = el('li', { class: cls });
@@ -1272,6 +1361,7 @@ function paintSteps(item, steps) {
       li = n;
     }
     if (li.html !== html) { li.innerHTML = html; li.html = html; }
+    if (color) li.style.setProperty('--c', color);
   });
   while (box.children.length > rows.length) box.lastChild.remove();
   for (const b of $$('.v-add', box)) {
@@ -1287,9 +1377,11 @@ function markAdded(b) {
 api.on('chat:event', (e) => {
   if (e.type === 'ctx') { chatCtx = e.tokens; return paintSize(); }
   if (!turn) return;
+  if (e.type === 'ask') return askCard(turn.el, e);
   if (e.type === 'delta' || e.type === 'tool') {
     addStep(turn.steps, e);
     paintSteps(turn.el, turn.steps);
+    if (e.progress?.total && state.config.showProgress) paintProgress(turn.el, e.progress);
     $('#feed').scrollTop = $('#feed').scrollHeight;
   }
   if (e.type === 'delta') {
@@ -1321,11 +1413,36 @@ function finish(error, limit, stopped) {
   // no limite de uso a fila espera; se a voz já mandou outra coisa, também (send devolve false)
   if (queued && !limit && send(queued.text, { files: queued.files })) { queued = null; paintQueued(); }
   paintSend();
+  paintTabs();
+}
+
+// Pedido de permissão no meio da resposta: ela fica parada até a pessoa escolher, e segue sozinha se permitir.
+function askCard(item, e) {
+  const card = el('div', { class: 'v-card ask-card', role: 'alert' });
+  const pick = async (allow) => {
+    $$('button', card).forEach((b) => { b.disabled = true; });
+    const ok = await api.invoke('chat:answer', e.id, allow).catch(() => false);
+    card.classList.add('answered');
+    card.replaceChildren(el('small', { html: ok ? `${icon(allow ? 'check' : 'x')} ${allow ? 'Você permitiu. Sigo daqui.' : 'Você não permitiu. Sigo sem isso.'}` : 'Esse pedido já tinha encerrado.' }));
+  };
+  card.append(el('span', { class: 'v-icon', html: icon('lock') }),
+    el('div', {},
+      el('strong', { class: 'v-title', text: 'Preciso da sua permissão' }),
+      el('p', { text: e.label }),
+      e.detail && el('code', { class: 'ask-detail', text: e.detail }),
+      el('div', { class: 'mode-ask-row' },
+        el('button', { type: 'button', class: 'primary compact', html: `${icon('check')} Permitir`, onclick: () => pick(true) }),
+        el('button', { type: 'button', class: 'ghost-btn compact', text: 'Não permitir', onclick: () => pick(false) }))));
+  $('.answer', item).append(card);
+  setOrb('idle');
+  $('button', card).focus();
+  $('#feed').scrollTop = $('#feed').scrollHeight;
 }
 
 // Fecha o cartão da resposta: tira o "pensando" e mostra o aviso de limite ou de erro, se houver.
 function endTurn(item, error, limit) {
   $('.doing', item)?.remove();
+  $$('.ask-card:not(.answered)', item).forEach((c) => c.remove()); // a resposta acabou (ex.: parada): o pedido não vale mais
   if (limit) {
     const why = limit.tooBig
       ? 'O que eu preciso enviar não cabe no limite desta conta. Comece uma conversa nova ou troque de cérebro.'
@@ -1370,15 +1487,19 @@ async function historySheet() {
         setTimeout(() => { delete b.dataset.armed; b.title = 'Apagar conversa'; }, 3500);
         return;
       }
-      try { await api.invoke('chats:remove', c.id); list = list.filter((x) => x.id !== c.id); paint(); } catch (err) { toast(errText(err)); }
+      try {
+        await api.invoke('chats:remove', c.id);
+        list = list.filter((x) => x.id !== c.id);
+        paint();
+      } catch (err) { toast(errText(err)); }
     },
   });
   const card = (c) => el('li', {},
     el('button', { type: 'button', class: 'history-main', onclick: () => openChat(c.id) },
       el('span', { class: 'history-icon', html: icon(c.auto ? 'wrench' : 'chat') }),
       el('span', { class: 'history-text' },
-        el('strong', { text: c.title }),
-        c.last && el('span', { class: 'history-last', text: c.last }),
+        el('strong', { text: c.title }, c.closed && el('span', { class: 'history-closed', text: ' · encerrada' })),
+        c.last &&el('span', { class: 'history-last', text: c.last }),
         el('small', {}, `${whenDay(c.updated)} ·${c.turns} ${c.turns > 1 ? 'mensagens' : 'mensagem'}`,
           c.workdir !== state.globalDir && el('span', { class: 'history-place', html: ` · ${icon('folder')} ${esc(base(c.workdir))}` })))),
     remove(c));
@@ -1397,22 +1518,37 @@ $('#history').onclick = historySheet;
 
 // Reabre uma conversa: mostra o que foi dito e a próxima mensagem continua de onde parou.
 async function openChat(id) {
-  if (busy) return toast('Espere eu terminar esta resposta.');
   let r;
   try { r = await api.invoke('chat:open', id); } catch (e) { return toast(errText(e)); }
+  leaveTurn(); // a que respondia agora segue em segundo plano
   state.workdir = r.workdir;
   chatCtx = r.chat.ctx || 0;
   setCarry(null);
   $('#feed').replaceChildren(...r.chat.turns.map((t, n) => {
     const item = turnEl(t.q, t.files, t.voice);
     // conversas antigas, de antes da linha do tempo: as fontes no começo e o texto todo depois
-    paintSteps(item, t.steps || [...(t.sources || []).map(([s, ic]) => ({ tool: s, icon: ic, n: 1 })), { text: t.a }]);
-    endTurn(item, t.error, t.limit);
+    const steps = t.steps || [...(t.sources || []).map(([s, ic]) => ({ tool: s, icon: ic, n: 1 })), { text: t.a }];
+    paintSteps(item, steps);
     const last = n === r.chat.turns.length - 1;
+    if (last && r.live) { // ainda respondendo: volta a acompanhar ao vivo
+      turn = { el: item, text: t.a, steps, mode: t.mode || r.mode };
+      if (r.ask) queueMicrotask(() => askCard(item, r.ask)); // pedido feito enquanto a conversa estava em segundo plano
+      return item;
+    }
+    endTurn(item, t.error, t.limit);
     if (t.end && !t.error && !t.stopped) addMark(item, t, last);
     else if (last && !t.stopped) continueButton(item, t);
     return item;
   }));
+  if (r.live) {
+    busy = true;
+    $('#ask').classList.add('busy');
+    setOrb('thinking');
+    chatMode = r.mode;
+    if (modePref !== 'auto') modePref = chatMode;
+    paintChatMode();
+  }
+  paintSend();
   setTalking(true);
   showTab('home');
   $('#resume').hidden = true;

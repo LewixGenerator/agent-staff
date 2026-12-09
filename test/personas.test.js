@@ -17,11 +17,21 @@ test('ficha: conhecido vem pronto (com ou sem prefixo do pacote); desconhecido g
 });
 
 test('ficha: mudanças da pessoa valem, lixo é descartado e vazio volta ao original', () => {
-  const mine = { 'code-reviewer': { name: ' Zé ', color: 'red', avatar: 'star', phrase: 'Oi' } };
+  const mine = { 'code-reviewer': { name: ' Zé ', color: 'red', avatar: 'p9', phrase: 'Oi' } };
   const p = personas.resolve('code-reviewer', mine);
-  assert.deepEqual([p.name, p.phrase, p.avatar, p.custom], ['Zé', 'Oi', 'star', true]);
+  assert.deepEqual([p.name, p.phrase, p.avatar, p.custom, p.key], ['Zé', 'Oi', 'p9', true, 'code-reviewer']);
+  assert.equal(personas.resolve('code-reviewer', { 'code-reviewer': { avatar: 'star' } }).avatar, 'p1'); // ícone antigo volta ao rosto padrão
   assert.equal(p.color, personas.resolve('code-reviewer').color); // cor fora da lista é ignorada
   assert.equal(personas.resolve('code-reviewer', { 'code-reviewer': {} }).custom, false);
+});
+
+test('rostos: cada um é um SVG que fecha, e id antigo (ícone) também vira rosto', () => {
+  const { faceSvg } = require('../ui/avatars');
+  for (const id of [...personas.AVATARS, 'search', undefined]) {
+    const s = faceSvg(id, '#3b82f6');
+    assert.match(s, /^<svg [^>]*>.*<\/svg><\/svg>$/s, String(id));
+    assert.ok(!s.includes('undefined'), String(id));
+  }
 });
 
 test('pacotes: agentes instalados aparecem só para ver, com a origem', () => {
@@ -40,6 +50,7 @@ test('conversa: o aviso do ajudante usa o nome da ficha', () => {
   setPersonaSource((k) => personas.resolve(k));
   assert.equal(toolLabel('Agent', { subagent_type: 'agent-skills:test-engineer', model: 'sonnet' }).label, 'Teca entrou em ação (equilibrado)');
   assert.equal(toolLabel('Agent', {}).label, 'Gael entrou em ação');
+  assert.deepEqual([toolLabel('Agent', {}).agent, toolLabel('Agent', {}).name], ['general-purpose', 'Gael']); // a janela acha a foto pela chave
   setPersonaSource(null);
   assert.equal(toolLabel('Agent', { model: 'haiku' }).label, 'Chamando um ajudante rápido');
 });

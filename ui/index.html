@@ -15,7 +15,7 @@
       <div class="orb orb-mini" aria-hidden="true"><img alt="" hidden></div>
       <div class="title">
         <strong id="title">Agent Staff</strong>
-        <span id="place" class="place" hidden></span>
+        <button id="place" class="place" type="button" hidden></button>
       </div>
       <button id="history" class="icon-btn" type="button" title="Conversas anteriores" aria-label="Conversas anteriores" hidden></button>
       <button id="new-chat" class="icon-btn" type="button" title="Nova conversa" aria-label="Nova conversa" hidden></button>
@@ -150,6 +150,10 @@
           <span><strong>Abrir quando eu ligar o computador</strong><small>Eu te dou bom dia assim que você chegar.</small></span>
           <input id="openAtLogin" type="checkbox" role="switch">
         </label>
+        <label class="toggle-row">
+          <span><strong>Mostrar o progresso estimado</strong><small>Uma barrinha com quantos passos já fiz, quando eu monto uma lista.</small></span>
+          <input id="showProgress" type="checkbox" role="switch">
+        </label>
         <div class="toggle-row">
           <span><strong>Lembrar das nossas conversas</strong><small>Memória de longo prazo, para eu saber onde paramos.</small></span>
           <span id="mem-on" class="pill-ok" hidden>Ativada</span>
@@ -173,6 +177,8 @@
           <p id="status" class="status" role="status">Como posso ajudar?</p>
         </div>
       </div>
+      <!-- Conversas em andamento: uma aba por conversa aberta -->
+      <nav id="chat-tabs" class="chat-tabs" aria-label="Conversas abertas" hidden></nav>
       <!-- Painel: rola inteiro (e não cada bloco) quando a janela é baixa -->
       <div class="dash">
         <section id="kpis" class="kpis" aria-label="Resumo do dia" hidden></section>

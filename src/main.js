@@ -10,6 +10,7 @@ const setup = require('./setup');
 const todos = require('./todos');
 const chats = require('./chats');
 const runs = require('./runs');
+const notices = require('./notices');
 const brain = require('./brain');
 const { findProjects } = require('./projects');
 const { parseTasks } = require('./tasks');
@@ -24,6 +25,7 @@ const localVoice = require('./local-voice');
 const { makeGithub, ghError } = require('./github');
 const { makePulls } = require('./github-pr');
 const { makeExpo } = require('./expo-build');
+const { makeScripts } = require('./scripts');
 const { makeAccounts, repoArg } = require('./github-accounts');
 const { run, loginEnv, hasCommand, openInTerminal } = require('./shell');
 
@@ -32,6 +34,7 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 const DATA = app.getPath('userData');
 const CONFIG = path.join(DATA, 'config.json');
 const AVATAR = path.join(DATA, 'avatar.png');
+const AGENT_PICS = path.join(DATA, 'agentes'); // foto de cada ajudante: <chave>.png
 const BG = path.join(DATA, 'fundo.txt'); // imagem/GIF de fundo como data URL (a janela só aceita imagens assim)
 const { cleanTheme } = require('../ui/theme');
 const CHATS = path.join(DATA, 'chats');
@@ -170,8 +173,9 @@ const persona = (c) => [
   'Enviar, juntar e lançar versões é com os botões do app (tarefa e página do projeto), que pedem confirmação: indique o botão em vez de tentar fazer.',
   'Gerar a versão do app (Expo) e mandar para o TestFlight também é um botão da página do projeto ("Enviar ao TestFlight"), só para quem tem app Expo: indique-o.',
   'Uma mensagem pode começar com [Modo Planejar] ou [Modo Implementar]: é o botão que a pessoa escolheu no app; siga a instrução e não comente sobre ela.',
-  'Você roda dentro de um app sem tela de aprovação: o que não está liberado é negado na hora.',
-  'Se isso acontecer, explique de forma simples que ainda não tem essa permissão; se for uma pasta, diga que dá para liberar em Configurações (ícone de engrenagem).',
+  `Quando você tentar algo que não está liberado, o app pergunta a ${c.userName} na hora (Permitir ou Não permitir) e espera: tente normalmente, sem desistir antes.`,
+  'Se for permitido, siga até concluir. Se for negado, diga numa frase o que ficou faltando.',
+  'Se um comando falhar por bloqueio de pasta (sem pergunta), peça para liberar a pasta em Configurações (ícone de engrenagem) e diga que retoma assim que liberar.',
   'Nunca sugira terminal, sessão interativa ou editar arquivos de configuração.',
 ].join('\n');
 
@@ -360,18 +364,11 @@ function switchDir(dir) {
 function remind() {
   const day = todos.localDay();
   if (!config || remindedDay === day || !Notification.isSupported()) return;
-  let s;
-  try { s = todos.summary(todos.load(TODOS).todos, day); } catch { return; }
-  const items = [...s.overdue, ...s.today];
-  if (!items.length) return;
+  let text;
+  try { text = notices.reminder(todos.summary(todos.load(TODOS).todos, day), config.assistantName); } catch { return; }
+  if (!text) return;
   remindedDay = day;
-  const parts = [];
-  if (s.today.length) parts.push(`${s.today.length} para hoje`);
-  if (s.overdue.length) parts.push(`${s.overdue.length} ${s.overdue.length > 1 ? 'atrasadas' : 'atrasada'}`);
-  const note = new Notification({
-    title: `${config.assistantName}: você tem tarefas`,
-    body: `${parts.join(' e ')}. ${items[0].title}${items.length > 1 ? ' e mais…' : ''}`,
-  });
+  const note = new Notification(text);
   note.on('click', () => { showWindow(); win.webContents.send('nav', 'todos'); });
   note.show();
 }
@@ -454,7 +451,12 @@ function startSession() {
     resume: c?.workdir === workdir ? c.sessionId : null,
     onEvent: (e) => {
       if (e.type === 'usage') return saveUsage(e);
-      if (session !== s) return; // evento de uma sessão antiga (já trocamos de pasta ou de conversa)
+      if (e.type === 'ask') return onAsk(c, e, s);
+      if (c && (e.type === 'done' || e.type === 'exit')) asking.delete(c.id);
+      if (session !== s) { // conversa que segue em segundo plano (a pessoa abriu outra); senão, sessão antiga
+        if (c && background.get(c.id)?.session === s) onBackground(c, e, s);
+        return;
+      }
       if (stopping && (e.type === 'done' || e.type === 'exit')) {
         clearTimeout(stopping);
         stopping = null;
@@ -471,11 +473,64 @@ function startSession() {
   return s;
 }
 
+// Pedido de permissão: a resposta fica parada até a pessoa decidir (chat:answer). Não entra no histórico.
+// Em segundo plano, avisa; ao reabrir a conversa (chat:open), o pedido volta para a tela.
+const asking = new Map(); // id da conversa → último pedido sem resposta
+function onAsk(c, e, s) {
+  const live = session === s;
+  if (!c || (!live && background.get(c.id)?.session !== s)) return s.then((x) => x.answer(e.id, false), () => {}); // sessão antiga
+  asking.set(c.id, e);
+  if (live) return win?.webContents.send('chat:event', e);
+  notify(`${config.assistantName}: preciso da sua permissão`, `Na conversa "${c.title}". Toque para ver.`, c.id);
+}
+
+ipcMain.handle('chat:answer', async (_e, id, allow) => {
+  const a = chat && asking.get(chat.id);
+  if (!a || a.id !== id) return false;
+  asking.delete(chat.id);
+  return (await session)?.answer(id, allow === true) ?? false;
+});
+
 function resetSession() {
   clearTimeout(stopping);
   stopping = null;
   session?.then((x) => x.kill(), () => {});
   session = null;
+}
+
+// ---------------- várias conversas em andamento ----------------
+// Trocar de conversa no meio de uma resposta não para nada: a que respondia segue em segundo plano
+// (vira uma aba com "trabalhando") e avisa quando termina. Reabrir a aba volta a acompanhar ao vivo.
+const background = new Map(); // id da conversa → { chat, session, mode }
+const MAX_BACKGROUND = 3; // cada uma é um processo do Claude: acima disso, a mais antiga para
+const answering = (c) => { const t = c?.turns.at(-1); return !!t && !t.end; };
+const tabsChanged = () => win?.webContents.send('chats:tabs');
+
+function detach() {
+  if (session && answering(chat) && !stopping) {
+    background.set(chat.id, { chat, session, mode: chatMode });
+    session = null;
+    while (background.size > MAX_BACKGROUND) stopBackground(background.keys().next().value);
+    tabsChanged();
+  } else resetSession();
+  chat = null;
+}
+
+function onBackground(c, e, s) {
+  record(c, e, s);
+  if (e.type !== 'done' && e.type !== 'exit') return;
+  background.delete(c.id);
+  s.then((x) => x.kill(), () => {}); // a próxima mensagem retoma pelo --resume
+  tabsChanged();
+  if (e.type === 'done') notify(`${config.assistantName}: ${e.error ? 'não consegui terminar' : 'terminei'} "${c.title}"`, 'Toque para ver a conversa.', c.id);
+}
+
+function stopBackground(id) {
+  const b = background.get(id);
+  if (!b) return;
+  background.delete(id);
+  b.session.then((x) => { b.chat.sessionId = x.id() || b.chat.sessionId; x.kill(); }, () => {});
+  record(b.chat, { type: 'done', error: null, stopped: true }, b.session);
 }
 
 // ---------------- IPC ----------------
@@ -618,6 +673,7 @@ ipcMain.handle('setup:save', (_e, form, avatarDataUrl, bgDataUrl) => {
     userName: clean(form.userName) || 'você',
     assistantName: clean(form.assistantName) || 'Agent Staff',
     openAtLogin: !!form.openAtLogin,
+    showProgress: !!form.showProgress,
     dirs: cleanDirs(form.dirs),
     hue: Number.isInteger(form.hue) && form.hue >= 0 && form.hue < 360 ? form.hue : 260, // tom do tema (--h)
     theme: cleanTheme(form.theme),
@@ -654,7 +710,7 @@ ipcMain.handle('dirs:pick', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 
-ipcMain.handle('chat:reset', () => { resetSession(); chat = null; });
+ipcMain.handle('chat:reset', () => detach());
 // Anexos: a janela é a fronteira de confiança; só arquivos reais, com caminho absoluto.
 // O Claude abre cada um com a ferramenta de leitura (lê texto, PDF e imagem).
 const MAX_FILES = 10;
@@ -949,6 +1005,11 @@ ipcMain.handle('github:push', (_e, dir) => pulls.push(editableDir(dir)));
 const expo = makeExpo({ run, env: loginEnv, confirm: githubIo.confirm, notify });
 ipcMain.handle('expo:build', (_e, dir) => expo.build(editableDir(dir)));
 ipcMain.handle('expo:has', (_e, dir) => expo.appDir(projectDir(dir)));
+// Comandos do projeto (package.json): ver vale em qualquer pasta; rodar e parar, só nas "pode organizar".
+const scripts = makeScripts({ env: loginEnv, onChange: (dir) => win?.webContents.send('scripts:changed', dir) });
+ipcMain.handle('scripts:list', (_e, dir) => scripts.state(projectDir(dir)));
+ipcMain.handle('scripts:run', (_e, dir, name) => scripts.run(editableDir(dir), String(name)));
+ipcMain.handle('scripts:stop', (_e, dir, name) => scripts.stop(editableDir(dir), String(name)));
 // Só lê o projeto e pergunta à IA: vale também para pastas "só olhar".
 ipcMain.handle('github:suggest', (_e, dir) => pulls.suggest(projectDir(dir)));
 ipcMain.handle('github:repos', (_e, owner) => pulls.repos(String(owner), allProjects()));
@@ -1006,46 +1067,88 @@ async function checkGithub() {
 ipcMain.handle('chats:list', () => chats.list(CHATS));
 ipcMain.handle('chats:remove', (_e, id) => {
   if (running?.chat === id) throw new Error('Ainda estou fazendo essa tarefa.');
+  stopBackground(id);
   chats.remove(CHATS, id);
   if (chat?.id === id) { resetSession(); chat = null; }
+  tabsChanged();
+});
+// Abas: conversas abertas (não encerradas) dos últimos 7 dias, as que trabalham em segundo plano e a atual.
+const TABS = 6;
+ipcMain.handle('chats:tabs', () => {
+  const since = new Date(Date.now() - 7 * 864e5).toISOString();
+  return chats.list(CHATS)
+    .filter((c) => background.has(c.id) || c.id === chat?.id || (!c.auto && !c.closed && c.updated >= since))
+    .slice(0, TABS)
+    .map((c) => ({ id: c.id, title: c.title, current: c.id === chat?.id, working: background.has(c.id) || (c.id === chat?.id && answering(chat)) }));
+});
+// Encerrar: sai das abas (continua no histórico). Se ainda trabalhava em segundo plano, para.
+function closeChat(id) {
+  if (running?.chat === id) throw new Error('Ainda estou fazendo essa tarefa.');
+  const c = background.get(id)?.chat ?? (chat?.id === id ? chat : chats.load(CHATS, id));
+  c.closed = true; // no objeto vivo também: o salvamento do fim da resposta não desfaz
+  stopBackground(id);
+  if (chat?.id === id) {
+    if (session && answering(chat)) { // a atual ainda respondia: termina como "parada a pedido"
+      const e = { type: 'done', error: null, stopped: true };
+      record(chat, e, session);
+      win?.webContents.send('chat:event', e);
+    }
+    resetSession();
+    chat = null;
+  }
+  saveChat(c);
+}
+ipcMain.handle('chats:close', (_e, id) => { closeChat(id); tabsChanged(); });
+// Limpar: encerra as abertas que estão paradas (nem a atual nem as que ainda trabalham).
+ipcMain.handle('chats:close-idle', () => {
+  const idle = chats.list(CHATS).filter((c) => !c.closed && !c.auto && c.id !== chat?.id && !background.has(c.id) && running?.chat !== c.id);
+  for (const c of idle) closeChat(c.id);
+  tabsChanged();
+  return idle.length;
 });
 // A conversa mais recente (até 7 dias) que ficou pela metade, para o cartão "Continuar de onde paramos".
 ipcMain.handle('chats:pending', () => {
   const waiting = new Set(loadRuns().filter((r) => r.status === 'scheduled' || r.status === 'running').map((r) => r.chat));
   const since = new Date(Date.now() - 7 * 864e5).toISOString();
-  return chats.list(CHATS).find((c) => c.resume && c.updated >= since && !waiting.has(c.id) && !(session && chat?.id === c.id)) || null;
+  return chats.list(CHATS).find((c) => c.resume && c.updated >= since && !waiting.has(c.id) && !background.has(c.id) && !(session && chat?.id === c.id)) || null;
 });
 ipcMain.handle('chats:dismiss', (_e, id) => chats.dismiss(CHATS, id));
 ipcMain.handle('chat:open', (_e, id) => {
   if (running?.chat === id) throw new Error('Ainda estou fazendo essa tarefa. Te aviso quando terminar.');
-  const c = chats.load(CHATS, id);
-  resetSession();
+  if (chat?.id === id && session) return { chat, workdir, live: answering(chat), mode: chatMode, ask: asking.get(id) }; // já é a atual
+  const b = background.get(id);
+  const c = b?.chat ?? chats.load(CHATS, id);
+  detach();
   chat = c;
+  if (c.closed) { delete c.closed; saveChat(c); } // reabrir desfaz o "encerrada"
+  if (b) { // ainda respondendo em segundo plano: volta a ser a conversa ao vivo
+    background.delete(id);
+    session = b.session;
+    chatMode = b.mode;
+  }
   // volta para a pasta da conversa (o --resume só funciona nela), se ela ainda existir
   if (c.workdir !== workdir && fs.statSync(c.workdir, { throwIfNoEntry: false })?.isDirectory()) workdir = c.workdir;
-  return { chat: c, workdir };
+  tabsChanged();
+  return { chat: c, workdir, live: !!b, mode: chatMode, ask: b ? asking.get(id) : null };
 });
 
 // ---------------- tarefas que o assistente executa sozinho ----------------
 
-const taskPrompt = (t, pr) => [
+const taskPrompt = (t, pr, every) => [
   `Execute esta tarefa da lista de ${config.userName}: "${t.title}" (id ${t.id}).`,
   t.notes && `Notas da tarefa: ${t.notes}`,
   t.plan && `Siga este plano:\n${t.plan}`,
   t.project && `Projeto: ${t.project}.`,
   pr
     ? 'A pasta atual é uma cópia separada do projeto, para virar um pull request. Mude arquivos SOMENTE nela. Não salve versões nem envie nada (o app faz isso depois), não conclua a tarefa e conte em poucas linhas o que fez.'
-    : 'Quando terminar, marque a tarefa como concluída no arquivo de tarefas (status "done", doneAt de agora e os tópicos do que fez em "notes") e conte em poucas linhas o que fez.',
+    : every
+      ? `É uma rotina que se repete ${every === 'day' ? 'todo dia' : 'toda semana'}: NÃO conclua nem mude a tarefa no arquivo de tarefas; só faça e conte em poucas linhas o que fez.`
+      : 'Quando terminar, marque a tarefa como concluída no arquivo de tarefas (status "done", doneAt de agora e os tópicos do que fez em "notes") e conte em poucas linhas o que fez.',
 ].filter(Boolean).join('\n');
 
 // Só roda dentro das pastas que a pessoa liberou (ou da pasta aberta agora); senão, na pasta global.
 // Subpasta vale (projeto dentro de uma pasta liberada); as "só olhar" seguem bloqueadas pelo sandbox.
-function runDir(dir) {
-  const ok = [GLOBAL_DIR, workdir, ...(config.dirs || []).map((d) => d.path)];
-  const p = typeof dir === 'string' ? path.resolve(dir) : '';
-  const inside = ok.some((o) => p === o || p.startsWith(o + path.sep));
-  return inside && fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() ? p : GLOBAL_DIR;
-}
+const runDir = (dir) => runs.pickDir(dir, [workdir, ...(config.dirs || []).map((d) => d.path)], GLOBAL_DIR);
 
 function mutateRuns(fn) {
   const list = runs.load(SCHEDULES); // estragado lança erro e nada é sobrescrito
@@ -1057,6 +1160,8 @@ const setRun = (todo, patch) => mutateRuns((l) => l.map((r) => (r.todo === todo 
 
 ipcMain.handle('runs:schedule', (_e, r) => mutateRuns((l) => runs.schedule(l, r)));
 ipcMain.handle('runs:cancel', (_e, todo) => mutateRuns((l) => runs.cancel(l, todo)));
+const retryRun = (todo) => { const s = mutateRuns((l) => runs.again(l, todo)); setTimeout(runDueTasks, 500); return s; };
+ipcMain.handle('runs:retry', (_e, todo) => retryRun(todo));
 
 // A cada minuto: executa a próxima tarefa cujo horário chegou. Uma por vez, num processo separado
 // da conversa aberta (não atrapalha quem está conversando), sempre no modo Implementar com sandbox.
@@ -1098,6 +1203,7 @@ function runDueTasks() {
     resume: resumed && c.workdir === dir ? c.sessionId : null,
     onEvent: (e) => {
       if (e.type === 'usage') return saveUsage(e);
+      if (e.type === 'ask') return s.then((x) => x.answer(e.id, false), () => {}); // sozinho, sem ninguém para perguntar: recusa como antes
       if (over) return;
       record(c, e, s);
       if (e.type === 'done' || e.type === 'exit' || e.type === 'error') end();
@@ -1105,7 +1211,7 @@ function runDueTasks() {
   });
   const timer = setTimeout(() => { turn.error ||= 'Passou de 30 minutos e eu parei.'; end(); }, 30 * 60 * 1000);
   s.then(
-    (x) => x.send(`${CHAT_MODES.build.note}\nTarefa agendada: ninguém está acompanhando agora. Não faça perguntas; se faltar uma decisão, faça só o que for seguro e explique no fim.\n\n${resumed ? 'Você parou no meio por limite de uso. Antes, confira o que já foi feito e não repita; faça só o que falta.\n\n' : ''}${taskPrompt(task, next.pr)}`),
+    (x) => x.send(`${CHAT_MODES.build.note}\nTarefa agendada: ninguém está acompanhando agora. Não faça perguntas; se faltar uma decisão, faça só o que for seguro e explique no fim.\n\n${resumed ? 'Você parou no meio por limite de uso. Antes, confira o que já foi feito e não repita; faça só o que falta.\n\n' : ''}${taskPrompt(task, next.pr, next.every)}`),
     (err) => { turn.error = err.message; end(); },
   );
 
@@ -1115,31 +1221,33 @@ function runDueTasks() {
     clearTimeout(timer);
     s.then((x) => { c.sessionId = x.id(); x.kill(); }, () => {}).finally(() => {
       saveChat(c);
-      const why = turn.limit && (turn.limit.tooBig ? 'O pedido não coube no limite da conta.' : 'Chegou ao limite de uso.');
-      let failed = !!turn.error;
-      let note = why || (turn.error || '').slice(0, 300);
       // fim de verdade: sem erro E tarefa concluída (a cópia para pull request não conclui a tarefa)
-      if (!failed && !next.pr) {
-        try { failed = todos.load(TODOS).todos.find((t) => t.id === task.id)?.status !== 'done'; } catch { failed = true; }
-        if (failed) note = 'Terminei a resposta, mas a tarefa não ficou concluída.';
+      let done = null;
+      if (!turn.error && !next.pr && !next.every) {
+        try { done = todos.load(TODOS).todos.find((t) => t.id === task.id)?.status === 'done'; } catch { done = false; }
       }
       const again = turn.limit && !turn.limit.tooBig ? runs.retry(next, usage) : null;
       let waiting = false;
+      try { waiting = loadRuns().some((r) => r.after === task.id && r.status === 'scheduled'); } catch { /* ilegível */ }
+      const out = notices.runEnd({ turn, done, again, waiting, name: config.assistantName, title: task.title });
       try {
-        setRun(task.id, again ? { ...again, note } : { status: failed ? 'failed' : 'done', note, resume: false });
-        waiting = loadRuns().some((r) => r.after === task.id && r.status === 'scheduled');
+        // rotina que deu certo: já fica agendada para a próxima vez
+        setRun(task.id, again ? { ...again, note: out.note }
+          : next.every && !out.failed ? { status: 'scheduled', at: runs.nextAt(next), note: out.note, resume: false, tries: 0 }
+            : { status: out.failed ? 'failed' : 'done', note: out.note, resume: false });
       } catch { /* agendamentos ilegíveis */ }
       running = null;
-      const body = again ? `${why} Continuo sozinho quando renovar.` : failed ? `${why || 'Toque para ver o que aconteceu.'}${waiting ? ' A sequência ficou pausada.' : ''}` : 'Toque para ver o que eu fiz.';
-      notify(`${config.assistantName}: ${again ? 'pausei' : failed ? 'não consegui terminar' : 'terminei'} "${task.title}"`, body, c.id);
+      notify(out.title, out.body, c.id, out.failed && !again ? () => retryRun(task.id) : null);
       setTimeout(runDueTasks, 2000); // próxima da fila, se houver
     });
   }
 }
 
-function notify(title, body, chatId) {
+// onRetry: mostra o botão "Tentar de novo" na notificação (o macOS só mostra no estilo "alerta"; senão, fica o da tarefa).
+function notify(title, body, chatId, onRetry) {
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title, body });
+  const n = new Notification({ title, body, ...(onRetry && { actions: [{ type: 'button', text: 'Tentar de novo' }] }) });
+  if (onRetry) n.on('action', () => { try { onRetry(); } catch { /* agendamentos ilegíveis */ } });
   if (chatId) n.on('click', () => { showWindow(); win.webContents.send('chat:show', chatId); });
   n.show();
 }
@@ -1184,10 +1292,17 @@ const lib = (k) => { if (!KINDS.includes(k)) throw new Error('Tipo inválido.');
 ipcMain.handle('lib:list', (_e, kind) => {
   const items = lib(kind).list(kind);
   if (kind !== 'agents') return items;
-  return [...items, ...personas.builtinItems()].map((i) => ({ ...i, persona: { ...personas.resolve(i.key, config?.personas, i.title), colors: personas.COLORS, avatars: personas.AVATARS } }));
+  return [...items, ...personas.builtinItems()].map((i) => {
+    const p = personas.resolve(i.key, config?.personas, i.title);
+    const photo = agentPic(p.key);
+    return { ...i, persona: { ...p, photo, custom: p.custom || !!photo, colors: personas.COLORS, avatars: personas.AVATARS } };
+  });
 });
-// Aparência do ajudante: vale para qualquer um, inclusive os de só leitura. Vazio = volta ao original.
-ipcMain.handle('persona:save', (_e, key, data) => {
+const picFile = (k) => (/^[a-z0-9._-]+$/.test(k) ? path.join(AGENT_PICS, `${k}.png`) : null); // a chave vira nome de arquivo
+const agentPic = (k) => { const f = picFile(k); return f && fs.existsSync(f) ? `data:image/png;base64,${fs.readFileSync(f, 'base64')}` : null; };
+// Aparência do ajudante: vale para qualquer um, inclusive os de só leitura. Vazio = volta ao original (e tira a foto).
+// photo: data URL PNG = nova foto; null = tira a foto; undefined = mantém.
+ipcMain.handle('persona:save', (_e, key, data, photo) => {
   const k = personas.keyOf(key);
   if (!k) throw new Error('Ajudante inválido.');
   const mine = personas.clean(data);
@@ -1195,7 +1310,17 @@ ipcMain.handle('persona:save', (_e, key, data) => {
   if (Object.keys(mine).length) all[k] = mine; else delete all[k];
   config = { ...config, personas: all };
   saveConfig();
-  return personas.resolve(k, all);
+  const f = picFile(k);
+  if (f && typeof photo === 'string' && photo.startsWith('data:image/png;base64,')) {
+    fs.mkdirSync(AGENT_PICS, { recursive: true });
+    fs.writeFileSync(f, Buffer.from(photo.split(',')[1], 'base64'));
+  } else if (f && (photo === null || !Object.keys(mine).length)) fs.rmSync(f, { force: true });
+  return { ...personas.resolve(k, all), photo: agentPic(k) };
+});
+// Fichas de todos os ajudantes que já têm algo (para a conversa achar foto, rosto e cor pela chave).
+ipcMain.handle('personas:all', () => {
+  const keys = new Set([...Object.keys(config?.personas || {}), ...(fs.existsSync(AGENT_PICS) ? fs.readdirSync(AGENT_PICS).filter((f) => f.endsWith('.png')).map((f) => f.slice(0, -4)) : [])]);
+  return Object.fromEntries([...keys].map((k) => [k, { ...personas.resolve(k, config?.personas), photo: agentPic(k) }]));
 });
 ipcMain.handle('lib:save', (_e, kind, item) => lib(kind).save(kind, item));
 ipcMain.handle('lib:remove', (_e, kind, id) => lib(kind).remove(kind, id));
@@ -1257,5 +1382,7 @@ app.on('before-quit', () => { quitting = true; });
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   localVoice.stopAll();
+  scripts.stopAll();
+  for (const b of background.values()) b.session.then((x) => x.kill(), () => {});
   resetSession();
 });

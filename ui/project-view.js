@@ -129,12 +129,41 @@ async function projectPage(p) {
       i.summary && el('small', { text: i.summary })))));
   const missing = map.groups.filter((g) => !g.items.length).map((g) => g.title);
 
-  root.replaceChildren(...[back, head, stack, actions, stats, githubProjectCard(p), mapSection(p), tipBox,
+  root.replaceChildren(...[back, head, stack, actions, stats, githubProjectCard(p), scriptsSection(p), mapSection(p), tipBox,
     el('h2', { class: 'section-title', text: total ? `Recursos de IA (${total})` : 'Recursos de IA' }),
     ...groups,
     !total && empty('sparkles', 'Nenhum recurso de IA ainda', 'Esse projeto ainda não tem instruções, regras ou agentes próprios. Eu uso só as suas ferramentas gerais.'),
     missing.length > 0 && el('p', { class: 'hint', text: `Ainda não tem: ${missing.join(', ')}.` }),
   ].filter(Boolean));
+}
+
+// Comandos do projeto (package.json): rodar, ver o que está rodando (últimas linhas) e parar.
+let scriptsBox = null; // a seção aberta agora: { dir, el, paint }
+let scriptsTimer;
+api.on('scripts:changed', (dir) => {
+  if (scriptsBox?.dir !== dir || !scriptsBox.el.isConnected) return;
+  clearTimeout(scriptsTimer);
+  scriptsTimer = setTimeout(scriptsBox.paint, 150); // muitas linhas seguidas: redesenha uma vez só
+});
+
+function scriptsSection(p) {
+  const box = el('section', { class: 'report-card' });
+  const paint = async () => {
+    const list = await api.invoke('scripts:list', p.path).catch(() => []);
+    if (!list.length) return box.remove();
+    const act = (ch, s) => api.invoke(ch, p.path, s.name).catch((e) => toast(errText(e)));
+    const status = (s) => (s.running ? 'rodando' : s.code === 0 ? 'terminou' : s.code ? 'parou com erro' : '');
+    box.replaceChildren(el('h3', { html: `${icon('rocket')} Comandos do projeto` }),
+      ...list.map((s) => el('div', { class: 'script-row' },
+        el('div', { class: 'script-top' },
+          el('strong', { text: s.name }),
+          status(s) && el('span', { class: s.running ? 'tag mapped' : 'tag', text: status(s) }),
+          el('button', { type: 'button', class: 'ghost-btn compact', text: s.running ? 'Parar' : 'Rodar', onclick: () => act(s.running ? 'scripts:stop' : 'scripts:run', s) })),
+        s.log && el('pre', { class: 'script-log', text: s.log.split('\n').slice(-6).join('\n') }))));
+  };
+  scriptsBox = { dir: p.path, el: box, paint };
+  paint();
+  return box;
 }
 
 // Ver o conteúdo de um recurso (só leitura). Markdown vira texto bonito; o resto aparece como está.

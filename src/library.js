@@ -21,11 +21,10 @@ function fmGet(fm, key) {
   const i = lines.findIndex((l) => l.startsWith(`${key}:`));
   if (i < 0) return '';
   const v = lines[i].slice(key.length + 1).trim();
-  if (/^[>|][-+]?$/.test(v)) { // bloco YAML multilinha
-    const block = [];
-    for (let j = i + 1; j < lines.length && /^\s+\S/.test(lines[j]); j++) block.push(lines[j].trim());
-    return block.join(' ');
-  }
+  const more = []; // linhas indentadas que continuam o valor (bloco > | ou texto simples quebrado)
+  for (let j = i + 1; j < lines.length && /^\s+\S/.test(lines[j]); j++) more.push(lines[j].trim());
+  if (/^[>|][-+]?$/.test(v)) return more.join(' ');
+  if (!v || !/^["'[{]/.test(v)) return [v, ...more].filter(Boolean).join(' ');
   if (v.startsWith('"')) { try { return JSON.parse(v); } catch { /* cai no texto cru */ } }
   if (v.length > 1 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'");
   return v;
@@ -110,7 +109,7 @@ function makeLibrary(root, trash) {
         title: title || fmGet(fm, 'name') || f.slice(0, -3),
         description: fmGet(fm, 'description'),
         body: rest,
-        model: MODELS.includes(model) ? model : 'inherit',
+        model: model || 'inherit',
         readOnly: !!managed,
         source: managed ? managed[1] : '',
       };
@@ -138,12 +137,11 @@ function makeLibrary(root, trash) {
   function saveAgent(item) {
     const { title, description, body } = clean(item);
     if (!description) throw new Error('Conte quando devo chamar esse agente.');
-    const model = MODELS.includes(item.model) ? item.model : 'inherit';
     let id = item.id;
     let fm = '';
     if (id) {
       if (!ID.test(id)) throw new Error('Agente inválido.');
-      const text = fs.readFileSync(path.join(AGENTS, `${id}.md`), 'utf8');
+      const text = readItem(path.join(AGENTS, `${id}.md`));
       if (MANAGED.test(text)) throw new Error('Esse agente é instalado por outro app e não pode ser editado aqui.');
       fm = splitFrontmatter(text).fm;
     } else {
@@ -151,6 +149,8 @@ function makeLibrary(root, trash) {
       id = freeId(AGENTS, slug(title), '.md');
       fm = fmSet('', 'name', id);
     }
+    // Um modelo com nome completo que já estava no arquivo é mantido; valores novos só da lista.
+    const model = MODELS.includes(item.model) || (item.model && item.model === fmGet(fm, 'model')) ? item.model : 'inherit';
     fs.writeFileSync(path.join(AGENTS, `${id}.md`), compose(fmSet(fmSet(fm, 'description', description), 'model', model), title, body));
     return id;
   }
@@ -162,10 +162,21 @@ function makeLibrary(root, trash) {
   };
 
   function clean(item) {
-    const title = String(item?.title ?? '').trim().slice(0, 80);
+    const title = String(item?.title ?? '').trim();
+    const description = String(item.description ?? '').trim();
+    const body = String(item.body ?? '');
     if (!title) throw new Error('Dê um nome para continuar.');
-    return { title, description: String(item.description ?? '').trim().slice(0, 1000), body: String(item.body ?? '').slice(0, 50000) };
+    // Avisa em vez de cortar calado: cortar perdia texto sem ninguém perceber.
+    if (title.length > 80) throw new Error('O nome passou de 80 letras. Encurte um pouco.');
+    if (description.length > 1000) throw new Error('O "quando usar" passou de 1000 letras. Encurte um pouco.');
+    if (body.length > 50000) throw new Error('O texto passou de 50 mil letras. Encurte um pouco.');
+    return { title, description, body };
   }
+
+  const readItem = (file) => {
+    if (!fs.existsSync(file)) throw new Error('Esse item não existe mais. Atualize a lista.');
+    return fs.readFileSync(file, 'utf8');
+  };
 
   function saveSkill(item) {
     const { title, description, body } = clean(item);
@@ -174,7 +185,7 @@ function makeLibrary(root, trash) {
     let fm = '';
     if (id) {
       if (!ID.test(id)) throw new Error('Habilidade inválida.');
-      const text = fs.readFileSync(path.join(SKILLS, id, 'SKILL.md'), 'utf8');
+      const text = readItem(path.join(SKILLS, id, 'SKILL.md'));
       if (MANAGED.test(text)) throw new Error('Essa habilidade é instalada por outro app e não pode ser editada aqui.');
       fm = splitFrontmatter(text).fm;
     } else {
@@ -192,7 +203,7 @@ function makeLibrary(root, trash) {
     let fm = '';
     if (id) {
       if (!ID.test(id)) throw new Error('Regra inválida.');
-      fm = splitFrontmatter(fs.readFileSync(path.join(RULES, `${id}.md`), 'utf8')).fm;
+      fm = splitFrontmatter(readItem(path.join(RULES, `${id}.md`))).fm;
     } else {
       fs.mkdirSync(RULES, { recursive: true });
       id = freeId(RULES, slug(title), '.md');
@@ -206,7 +217,7 @@ function makeLibrary(root, trash) {
     if (!ID.test(String(id))) throw new Error('Item inválido.');
     const target = kind === 'skills' ? path.join(SKILLS, id) : path.join(kind === 'agents' ? AGENTS : RULES, `${id}.md`);
     const file = kind === 'skills' ? path.join(target, 'SKILL.md') : target;
-    if (kind !== 'rules' && MANAGED.test(fs.readFileSync(file, 'utf8'))) throw new Error('Esse item é instalado por outro app.');
+    if (kind !== 'rules' && MANAGED.test(readItem(file))) throw new Error('Esse item é instalado por outro app.');
     await trash(target);
   }
 

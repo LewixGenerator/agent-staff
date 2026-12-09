@@ -77,4 +77,30 @@ const svgUrl = (s) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(s)}
 const avatarUrl = (id, dark) => svgUrl(AVATARS[id](dark));
 const previewUrl = (id, dark) => svgUrl(PREVIEWS[id](dark));
 
-if (typeof module === 'object') module.exports = { AVATARS, PREVIEWS };
+// Rosto de cada ajudante (id p1…p12, ver src/personas.js) no fundo da cor dele: parece gente num grupo, não um ícone.
+// Id desconhecido (ex.: ícone de conversa antiga) vira um dos 12 rostos, sempre o mesmo.
+const SKINS = ['#f6d3b8', '#e2ad8c', '#b97c58', '#7d4b33'];
+const HAIRS = ['#2b1d14', '#6b3f22', '#b5652d', '#e0b04a', '#1d1d24', '#9a9aa6'];
+function faceSvg(id, bg = '#8b5cf6') {
+  const i = /^p([1-9]|1[0-2])$/.test(id) ? Number(id.slice(1)) - 1 : [...String(id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 12;
+  const skin = SKINS[i % 4], hair = HAIRS[(i * 7) % 6], style = Math.floor(i / 3) % 4;
+  const top = [
+    'M19 29c0-10 6-15 13-15s13 5 13 15c-3-5-8-7-13-7s-10 2-13 7z', // curto
+    'M18 30c0-11 6-16 14-16s14 5 14 16c-4-3-6-8-7-10-4 4-12 6-21 10z', // franja
+    '', // cacheado (círculos abaixo)
+    'M19 28c0-9 6-14 13-14s13 5 13 14c-3-4-8-6-13-6s-10 2-13 6z', // coque
+  ][style];
+  return AV(`<svg viewBox="0 0 64 64" width="256" height="256"><circle cx="32" cy="32" r="32" fill="${bg}"/>`
+    + (style === 1 || style === 3 ? `<path d="M17 31c0-11 6-18 15-18s15 7 15 18v13H17z" fill="${hair}"/>` : '') // cabelo comprido atrás
+    + `<path d="M11 64c2-11 10-17 21-17s19 6 21 17z" fill="#fff" opacity=".9"/><rect x="28" y="40" width="8" height="8" rx="3" fill="${skin}"/>`
+    + `<circle cx="32" cy="30" r="12.5" fill="${skin}"/>`
+    + (style === 2 ? [[21, 22], [25, 17.5], [32, 16], [39, 17.5], [43, 22]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="5.2" fill="${hair}"/>`).join('') : `<path d="${top}" fill="${hair}"/>`)
+    + (style === 3 ? `<circle cx="32" cy="13" r="5" fill="${hair}"/>` : '')
+    + `<circle cx="27.5" cy="31" r="1.6" fill="#2b2b2b"/><circle cx="36.5" cy="31" r="1.6" fill="#2b2b2b"/>`
+    + `<path d="M28.5 36q3.5 2.6 7 0" stroke="#2b2b2b" stroke-width="1.6" fill="none" stroke-linecap="round"/>`
+    + (i % 5 === 2 ? '<g fill="none" stroke="#2b2b2b" stroke-width="1.2"><circle cx="27.5" cy="31" r="3.6"/><circle cx="36.5" cy="31" r="3.6"/><path d="M31.1 31h1.8"/></g>' : '')
+    + '</svg>');
+}
+const faceUrl = (id, bg) => svgUrl(faceSvg(id, bg));
+
+if (typeof module === 'object') module.exports = { AVATARS, PREVIEWS, faceSvg };

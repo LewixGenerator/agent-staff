@@ -1,22 +1,22 @@
 // "Ficha" de cada ajudante (agente): nome de gente, cor, avatar e frase. Vale para os seus, os dos pacotes e os do próprio Claude.
 // As mudanças da pessoa ficam no config do app (nunca nos arquivos do agente: o pacote reescreve esses arquivos ao atualizar).
 const COLORS = ['#3b82f6', '#ef4444', '#22c55e', '#8b5cf6', '#f97316', '#eab308', '#64748b', '#14b8a6', '#6366f1', '#0ea5e9', '#d946ef', '#ec4899'];
-const AVATARS = ['scale', 'lock', 'check', 'heart', 'rocket', 'map', 'search', 'wrench', 'sparkles', 'globe', 'gear', 'star',
-  'lightbulb', 'target', 'flag', 'book', 'chart', 'gem', 'feather', 'users'];
+// Rostos desenhados (ui/avatars.js, faceSvg): p1…p12. A pessoa também pode pôr uma foto (main.js, pasta "agentes").
+const AVATARS = Array.from({ length: 12 }, (_, i) => `p${i + 1}`);
 
 // Ajudantes conhecidos. A chave é o nome do agente sem o prefixo do pacote, em minúsculas.
 const KNOWN = {
-  'code-reviewer': ['Rafa', 'Revisor de código', 'Não deixo passar nada.', 0, 'scale'],
-  'security-auditor': ['Beto', 'Guardião da segurança', 'Desconfio de tudo, por você.', 1, 'lock'],
-  'test-engineer': ['Teca', 'Especialista em testes', 'Se não foi testado, não está pronto.', 2, 'check'],
-  'accessibility-auditor': ['Aline', 'Acessibilidade', 'Bom para todo mundo, ou não é bom.', 3, 'heart'],
-  'web-performance-auditor': ['Vitor', 'Velocidade de sites', 'Cada segundo conta.', 4, 'rocket'],
-  plan: ['Lia', 'Planejadora', 'Primeiro o caminho, depois a pressa.', 5, 'map'],
-  explore: ['Sherlock', 'Detetive de arquivos', 'Deixa que eu procuro.', 6, 'search'],
-  'general-purpose': ['Gael', 'Faz-tudo', 'Pode mandar, eu resolvo.', 7, 'wrench'],
-  claude: ['Clara', 'Ajudante padrão', 'Estou aqui para o que vier.', 8, 'sparkles'],
-  'web-fetch': ['Nina', 'Leitora da internet', 'Eu leio a página para você.', 9, 'globe'],
-  'statusline-setup': ['Téo', 'Ajustador da barrinha', 'Deixo a barrinha do jeito certo.', 10, 'gear'],
+  'code-reviewer': ['Rafa', 'Revisor de código', 'Não deixo passar nada.', 0, 'p1'],
+  'security-auditor': ['Beto', 'Guardião da segurança', 'Desconfio de tudo, por você.', 1, 'p5'],
+  'test-engineer': ['Teca', 'Especialista em testes', 'Se não foi testado, não está pronto.', 2, 'p10'],
+  'accessibility-auditor': ['Aline', 'Acessibilidade', 'Bom para todo mundo, ou não é bom.', 3, 'p12'],
+  'web-performance-auditor': ['Vitor', 'Velocidade de sites', 'Cada segundo conta.', 4, 'p2'],
+  plan: ['Lia', 'Planejadora', 'Primeiro o caminho, depois a pressa.', 5, 'p8'],
+  explore: ['Sherlock', 'Detetive de arquivos', 'Deixa que eu procuro.', 6, 'p3'],
+  'general-purpose': ['Gael', 'Faz-tudo', 'Pode mandar, eu resolvo.', 7, 'p7'],
+  claude: ['Clara', 'Ajudante padrão', 'Estou aqui para o que vier.', 8, 'p11'],
+  'web-fetch': ['Nina', 'Leitora da internet', 'Eu leio a página para você.', 9, 'p4'],
+  'statusline-setup': ['Téo', 'Ajustador da barrinha', 'Deixo a barrinha do jeito certo.', 10, 'p6'],
 };
 
 // Os do próprio Claude não têm arquivo na sua pasta: entram na aba só para ver (e dar cara).
@@ -56,7 +56,7 @@ function clean(p = {}) {
 // Ficha final = a pronta + as mudanças da pessoa.
 function resolve(key, overrides, title) {
   const mine = clean(overrides?.[keyOf(key)]);
-  return { ...base(key, title), ...mine, custom: Object.keys(mine).length > 0 };
+  return { ...base(key, title), ...mine, key: keyOf(key), custom: Object.keys(mine).length > 0 };
 }
 
 const builtinItems = () => Object.entries(BUILTIN).map(([key, description]) => ({

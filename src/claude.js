@@ -39,6 +39,7 @@ async function startSession({ cwd, persona, allowedTools, deniedTools = [], dirs
     '--append-system-prompt', persona,
     '--permission-mode', permissionMode, // acceptEdits: edita só nas pastas liberadas; plan: só lê
     '--allowedTools', allowedTools.join(','),
+    '--permission-prompt-tool', 'stdio', // o que não está liberado vira pergunta para a pessoa (evento 'ask'), não recusa na hora
   ];
   const env = { ...(await loginEnv()), ...extra };
   if (extra) delete env.ANTHROPIC_API_KEY; // uma chave da Anthropic no ambiente passaria na frente do OmniRoute
@@ -47,8 +48,18 @@ async function startSession({ cwd, persona, allowedTools, deniedTools = [], dirs
   let stderr = '';
   let sessionId = null;
   proc.stdout.setEncoding('utf8');
+  const write = (obj) => proc.stdin.write(`${JSON.stringify(obj)}\n`);
+  const asks = new Map(); // request_id → input original (volta igual quando a pessoa permite)
+  const reply = (id, response) => write({ type: 'control_response', response: { subtype: 'success', request_id: id, response } });
   proc.stdout.on('data', ndjson((msg) => {
     if (msg.session_id) sessionId = msg.session_id;
+    if (msg.type === 'control_request' && msg.request?.subtype === 'can_use_tool') {
+      const { tool_name: name, input = {} } = msg.request;
+      // sair do plano e perguntar com opções têm botões próprios no app: seguem recusados, como antes
+      if (NEVER_ASK.has(name)) return reply(msg.request_id, { behavior: 'deny', message: 'Use os botões do app para isso.' });
+      asks.set(msg.request_id, input);
+      return onEvent({ type: 'ask', id: msg.request_id, ...askText(name, input) });
+    }
     const ev = toUi(msg);
     if (ev) onEvent(ev);
     const ctx = contextSize(msg);
@@ -59,10 +70,18 @@ async function startSession({ cwd, persona, allowedTools, deniedTools = [], dirs
   proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-2000); });
   proc.on('error', (err) => onEvent({ type: 'error', text: err.message }));
   proc.on('exit', (code) => onEvent({ type: 'exit', code, text: stderr.trim(), ...limited(stderr) }));
-  const write = (obj) => proc.stdin.write(`${JSON.stringify(obj)}\n`);
   let reqId = 0;
   return {
     send: (text) => write({ type: 'user', message: { role: 'user', content: text } }),
+    // resposta da pessoa a um 'ask': permitido segue a resposta de onde estava; negado vira recusa explicada
+    answer: (id, allow) => {
+      if (!asks.has(id)) return false;
+      const input = asks.get(id);
+      asks.delete(id);
+      reply(id, allow ? { behavior: 'allow', updatedInput: input }
+        : { behavior: 'deny', message: 'A pessoa não permitiu. Siga sem isso e diga, em uma frase, o que ficou faltando.' });
+      return true;
+    },
     // troca o modo sem reiniciar a conversa (testado no CLI 2.1: responde control_response success)
     setMode: (mode) => write({ type: 'control_request', request_id: `m${++reqId}`, request: { subtype: 'set_permission_mode', mode } }),
     // para a resposta em andamento sem fechar o processo (a conversa continua)
@@ -203,8 +222,11 @@ function toolLabel(name, input = {}) {
   if (name === 'Agent' || name === 'Task') { // ajudante do modo automático: diz o peso que ele escolheu
     const kind = { haiku: ' rápido', sonnet: ' equilibrado', opus: ' caprichado', fable: ' dos mais capazes' }[input.model] || '';
     const who = personaFor?.(input.subagent_type || 'general-purpose'); // sem tipo, o Claude usa o faz-tudo
-    if (who) return pick([`${who.name} entrou em ação${kind && ` (${kind.trim()})`}`, who.avatar, 'Ajudantes']);
+    if (who) return { ...pick([`${who.name} entrou em ação${kind && ` (${kind.trim()})`}`, who.avatar, 'Ajudantes']), color: who.color, agent: who.key, name: who.name };
     return pick([`Chamando um ajudante${kind}`, 'sparkles', 'Ajudantes']);
+  }
+  if (name === 'TodoWrite' && Array.isArray(input.todos) && input.todos.length) { // lista de passos: dá a % estimada
+    return { ...pick(LABELS.TodoWrite), progress: { done: input.todos.filter((t) => t?.status === 'completed').length, total: input.todos.length } };
   }
   if (/gmail/i.test(name)) return pick(['Olhando seus e-mails', 'mail', 'E-mails']);
   if (/drive/i.test(name)) return pick(['Procurando no seu Drive', 'folder', 'Drive']);
@@ -212,4 +234,16 @@ function toolLabel(name, input = {}) {
   return pick(LABELS[name] || ['Trabalhando nisso', 'sparkles', '']);
 }
 
-module.exports = { sessionExists, status, startSession, ndjson, toUi, contextSize, limited, sandboxed, usage, toolLabel, setPersonaSource };
+const NEVER_ASK = new Set(['ExitPlanMode', 'AskUserQuestion']);
+
+// Pergunta de permissão em linguagem de gente; `detail` mostra exatamente o quê (arquivo, comando ou página).
+function askText(name, input = {}) {
+  const { icon } = toolLabel(name, input);
+  const cut = (s) => String(s ?? '').trim().slice(0, 300);
+  if (name === 'Bash') return { label: 'Posso rodar um comando no seu computador?', icon, detail: cut(input.command) };
+  if (/^(Edit|Write|NotebookEdit|MultiEdit)$/.test(name)) return { label: 'Posso mexer neste arquivo?', icon, detail: cut(input.file_path || input.notebook_path) };
+  if (name === 'WebFetch') return { label: 'Posso abrir esta página da internet?', icon, detail: cut(input.url) };
+  return { label: 'Posso usar esta ferramenta?', icon, detail: toolLabel(name, input).label };
+}
+
+module.exports = { sessionExists, status, startSession, ndjson, toUi, contextSize, limited, sandboxed, usage, toolLabel, setPersonaSource, askText };

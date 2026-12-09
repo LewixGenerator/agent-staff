@@ -117,40 +117,56 @@ function libCard(kind, item) {
     item.source && !item.status && el('span', { class: 'tag', html: `${item.readOnly && p ? `${icon('lock')} ` : ''}${esc(item.source)}` }));
 }
 
-const avatarChip = (p) => el('span', { class: 'ag-av', style: `--c:${p.color}`, html: icon(p.avatar) });
+// Foto do ajudante (a que a pessoa pôs ou o rosto desenhado na cor dele), como a de alguém num grupo.
+const avatarChip = (p) => el('img', { class: 'ag-av', src: agentPic(p), alt: '' });
 
-// "Aparência" do ajudante: nome, frase, cor e avatar. Vale também para os de só leitura (muda só a cara, não o jeito de trabalhar).
+// "Aparência" do ajudante: nome, frase, cor, rosto ou foto. Vale também para os de só leitura (muda só a cara, não o jeito de trabalhar).
 function lookBox(item) {
   const p = item.persona;
   const look = { name: p.name, phrase: p.phrase, color: p.color, avatar: p.avatar };
+  let photo = p.photo; // undefined ao salvar = mantém; null = tira
+  let photoChanged = false;
   const preview = avatarChip(p);
   const pick = (list, key, draw) => {
     const btns = list.map((v) => el('button', {
-      type: 'button', class: 'pick', 'aria-label': v, onclick: () => { look[key] = v; sync(); }, ...draw(v),
+      type: 'button', class: 'pick', 'aria-label': key === 'color' ? `Cor ${v}` : `Rosto ${v.slice(1)}`,
+      onclick: () => { look[key] = v; if (key === 'avatar' && photo) { photo = null; photoChanged = true; } sync(); }, ...draw(v),
     }));
     return { btns, row: el('div', { class: 'pick-row' }, ...btns), list };
   };
   const colors = pick(p.colors, 'color', (c) => ({ style: `--c:${c}`, class: 'pick sw' }));
-  const avatars = pick(p.avatars, 'avatar', (a) => ({ html: icon(a) }));
+  const avatars = pick(p.avatars, 'avatar', () => ({ class: 'pick face' }));
+  const file = el('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
+    const f = file.files[0];
+    file.value = '';
+    if (!f) return;
+    try { photo = await cropCircle(f); photoChanged = true; sync(); } catch { toast('Não consegui abrir essa imagem.'); }
+  } });
+  const dropPhoto = el('button', { type: 'button', class: 'link', text: 'Tirar a foto', onclick: () => { photo = null; photoChanged = true; sync(); } });
   const sync = () => {
-    preview.style.setProperty('--c', look.color);
-    preview.innerHTML = icon(look.avatar);
+    preview.src = agentPic({ ...look, photo });
+    dropPhoto.hidden = !photo;
     colors.btns.forEach((b, i) => b.setAttribute('aria-pressed', String(colors.list[i] === look.color)));
-    avatars.btns.forEach((b, i) => b.setAttribute('aria-pressed', String(avatars.list[i] === look.avatar)));
+    avatars.btns.forEach((b, i) => {
+      b.replaceChildren(el('img', { src: faceUrl(avatars.list[i], look.color), alt: '' })); // os rostos acompanham a cor escolhida
+      b.setAttribute('aria-pressed', String(!photo && avatars.list[i] === look.avatar));
+    });
   };
   sync();
   const name = el('input', { class: 'big-input', type: 'text', value: look.name, maxlength: 30, placeholder: 'Ex.: Rafa' });
   const phrase = el('input', { class: 'big-input', type: 'text', value: look.phrase, maxlength: 80, placeholder: 'Ex.: Não deixo passar nada.' });
-  const save = async (data, msg) => {
-    try { await api.invoke('persona:save', item.key, data); closeSheet(); renderTools(); toast(msg); } catch (e) { toast(errText(e)); }
+  const save = async (data, pic, msg) => {
+    try { await api.invoke('persona:save', item.key, data, pic); closeSheet(); renderTools(); loadPersonas(); toast(msg); } catch (e) { toast(errText(e)); }
   };
   return el('div', { class: 'look-box' },
     el('div', { class: 'look-head' }, preview, el('strong', { text: 'Aparência' })),
     field('Nome', name), field('Frase', phrase),
-    field('Cor', colors.row), field('Avatar', avatars.row),
+    field('Cor', colors.row), field('Rosto', avatars.row),
     el('div', { class: 'assist-row' },
-      el('button', { type: 'button', class: 'primary compact', text: 'Salvar aparência', onclick: () => save({ ...look, name: name.value, phrase: phrase.value }, 'Aparência salva.') }),
-      p.custom && el('button', { type: 'button', class: 'link', text: 'Voltar ao original', onclick: () => save({}, 'Voltou ao original.') })));
+      el('button', { type: 'button', class: 'ghost-btn compact', html: `${icon('upload')} Usar uma foto`, onclick: () => file.click() }), dropPhoto, file),
+    el('div', { class: 'assist-row' },
+      el('button', { type: 'button', class: 'primary compact', text: 'Salvar aparência', onclick: () => save({ ...look, name: name.value, phrase: phrase.value }, photoChanged ? photo : undefined, 'Aparência salva.') }),
+      p.custom && el('button', { type: 'button', class: 'link', text: 'Voltar ao original', onclick: () => save({}, null, 'Voltou ao original.') })));
 }
 
 function libSheet(kind, item) {
@@ -161,7 +177,9 @@ function libSheet(kind, item) {
     if (locked && type === 'password') return null; // chave guardada nunca volta para a tela
     const value = item?.[key] ?? '';
     if (type === 'select') {
-      controls[key] = el('select', { disabled: locked }, ...extra.map(([v, text]) => el('option', { value: v, text })));
+      // Valor fora da lista (ex.: um modelo com nome completo) aparece como opção, para não ser trocado ao salvar.
+      const opts = value && !extra.some(([v]) => v === value) ? [...extra, [value, value]] : extra;
+      controls[key] = el('select', { disabled: locked }, ...opts.map(([v, text]) => el('option', { value: v, text })));
       controls[key].value = value || extra[0][0];
     } else if (type === 'textarea') {
       controls[key] = el('textarea', { value, placeholder: extra, rows, readonly: locked });

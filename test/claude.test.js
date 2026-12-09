@@ -71,3 +71,12 @@ test('contextSize mede o que o modelo releu e o tamanho depois do resumo automá
     { type: 'ctx', compacted: true, tokens: 21000 });
   assert.equal(contextSize({ type: 'result' }), null);
 });
+
+test('askText: pedido de permissão diz o quê, com o arquivo, o comando ou a página', () => {
+  const { askText } = require('../src/claude');
+  assert.equal(askText('Write', { file_path: '/x/a.md' }).detail, '/x/a.md');
+  assert.match(askText('Write', { file_path: '/x/a.md' }).label, /arquivo/);
+  assert.equal(askText('Bash', { command: 'npm run dev', description: 'inicia' }).detail, 'npm run dev');
+  assert.equal(askText('WebFetch', { url: 'https://a.b' }).detail, 'https://a.b');
+  assert.ok(askText('mcp__x__y', {}).label);
+});

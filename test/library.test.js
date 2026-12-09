@@ -74,3 +74,17 @@ test('agente: cria com modelo, lista, edita mantendo campos extras, exclui', asy
   assert.deepEqual(trashed, [file]);
   assert.equal(lib.list('agents').length, 0);
 });
+
+test('agente: mantém modelo completo e descrição em várias linhas; avisa em vez de cortar', async () => {
+  const { root, lib } = setup();
+  fs.mkdirSync(path.join(root, 'agents'), { recursive: true });
+  const file = path.join(root, 'agents', 'rev.md');
+  fs.writeFileSync(file, '---\nname: rev\ndescription: Quando o texto\n  for para clientes\nmodel: claude-opus-4-5\n---\n\n# Rev\n\nx\n');
+  const [a] = lib.list('agents');
+  assert.deepEqual([a.description, a.model], ['Quando o texto for para clientes', 'claude-opus-4-5']);
+  lib.save('agents', { ...a, body: 'y' });
+  assert.match(fs.readFileSync(file, 'utf8'), /description: "Quando o texto for para clientes"\nmodel: "claude-opus-4-5"/);
+  assert.throws(() => lib.save('agents', { ...a, body: 'z'.repeat(50001) }), /50 mil/);
+  assert.throws(() => lib.save('agents', { ...a, id: 'sumiu' }), /não existe mais/);
+  await assert.rejects(lib.remove('agents', 'sumiu'), /não existe mais/);
+});

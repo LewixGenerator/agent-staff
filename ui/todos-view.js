@@ -178,13 +178,15 @@ function todoRow(t) {
 
 // Agendamento do assistente para esta tarefa (vem de schedules.json, junto com as tarefas).
 const runOf = (t) => todoData.runs?.find((r) => r.todo === t.id);
+// Repetição da rotina (o dia da semana é o do horário escolhido).
+const EVERY = { '': 'Uma vez', day: 'Todo dia', week: 'Toda semana' };
 const RUN_TAG = { scheduled: ['⏰', 'run'], running: ['⚙️ Fazendo agora', 'run doing'], failed: ['⚠️ Não consegui', 'run failed'] };
 
 function runTag(t) {
   const r = runOf(t);
   if (!r || t.status === 'done' || !RUN_TAG[r.status]) return null;
   const [label, cls] = RUN_TAG[r.status];
-  return el('span', { class: `tag ${cls}`, text: r.status === 'scheduled' ? `${label} ${r.after ? 'Na sequência' : when(r.at)}` : label });
+  return el('span', { class: `tag ${cls}`, text: r.status === 'scheduled' ? `${r.every ? '🔁' : label} ${r.after ? 'Na sequência' : when(r.at)}` : label });
 }
 
 // "Datetime-local" de amanhã às 9h, no fuso local.
@@ -208,23 +210,25 @@ function runBox(t) {
   const act = (ch, arg, okMsg) => async () => {
     try { await api.invoke(ch, arg); await afterTodos(okMsg); } catch (e) { toast(errText(e)); }
   };
+  const every = el('select', { class: 'date-input', 'aria-label': 'Repetir' },
+    ...Object.entries(EVERY).map(([v, label]) => el('option', { value: v, text: label })));
   const status = r && {
-    scheduled: [r.after ? `⏰ Começo depois de “${todoData.todos.find((x) => x.id === r.after)?.title || 'outra tarefa'}”.` : r.resume ? `⏰ Parei no limite de uso. Continuo em ${when(r.at)}.` : `⏰ Agendado para ${when(r.at)}.`, el('button', { type: 'button', class: 'link', text: 'Cancelar', onclick: act('runs:cancel', t.id, 'Agendamento cancelado.') })],
+    scheduled: [r.after ? `⏰ Começo depois de “${todoData.todos.find((x) => x.id === r.after)?.title || 'outra tarefa'}”.` : r.resume ? `⏰ Parei no limite de uso. Continuo em ${when(r.at)}.` : r.every ? `🔁 Rotina ${EVERY[r.every].toLowerCase()}. Próxima vez: ${when(r.at)}.` : `⏰ Agendado para ${when(r.at)}.`, el('button', { type: 'button', class: 'link', text: r.every ? 'Parar rotina' : 'Cancelar', onclick: act('runs:cancel', t.id, 'Agendamento cancelado.') })],
     running: ['⚙️ Estou fazendo agora. Te aviso quando terminar.'],
     done: [`✅ Fiz em ${when(r.at)}.`],
-    failed: [`⚠️ Não consegui terminar${r.note ? `: ${r.note}` : '.'}`],
+    failed: [`⚠️ Não consegui terminar${r.note ? `: ${r.note}` : '.'}`, el('button', { type: 'button', class: 'link', text: 'Tentar de novo', onclick: act('runs:retry', t.id, 'Certo, vou tentar de novo agora.') })],
   }[r.status];
   return [
     status && el('p', { class: 'assist-status' }, status[0], ' ', status[1],
       r.chat && r.status !== 'running' && el('button', { type: 'button', class: 'link', text: 'Ver o que eu fiz', onclick: () => openChat(r.chat) })),
     t.status !== 'done' && r?.status !== 'running' && el('details', { class: 'more' },
       el('summary', { text: 'Agendar para depois' }),
-      el('div', { class: 'assist-row' }, at, el('button', {
+      el('div', { class: 'assist-row' }, at, every, el('button', {
         type: 'button', class: 'ghost-btn compact', text: 'Agendar',
         onclick: () => {
           const d = new Date(at.value);
           if (Number.isNaN(d.getTime())) return toast('Escolha o dia e a hora.');
-          act('runs:schedule', { todo: t.id, at: d.toISOString(), dir: folder || state.workdir }, 'Agendado! Eu faço no horário e te aviso.')();
+          act('runs:schedule', { todo: t.id, at: d.toISOString(), dir: folder || state.workdir, every: every.value || undefined }, every.value ? 'Rotina criada! Faço sempre nesse horário e te aviso.' : 'Agendado! Eu faço no horário e te aviso.')();
         },
       })),
       el('small', { class: 'hint', text: 'Eu só mexo nas pastas onde posso organizar. O app precisa estar aberto no horário.' })),
